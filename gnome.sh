@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # =============================================================================
 # MacGNOME.sh - Instalador Definitivo macOS Tahoe para GNOME (Todo en uno)
-# Soporta: Ubuntu GNOME / Debian GNOME / Zorin OS / Pop!_OS (X11 y Wayland)
-# Incluye: Autorreparación de dpkg/apt, purga de lg-driver@liquid-glass.test,
-#          Logo Apple Wikimedia (/3/31/), Logo oficial Apple TV PNG,
-#          Color de resalte Azul (#0A84FF), Tema completo de Terminal macOS,
-#          GTK3/GTK4 (Libadwaita), Iconos, Cursores, Sonidos Big Sur,
-#          Blur my Shell, Magic Lamp, Dash-to-Dock único, Wallpapers XML libres,
-#          Rofi Spotlight, Apps unificadas y 50+ Atajos macOS sin colisiones.
+# Soporta: Ubuntu GNOME / Debian GNOME / Zorin OS / Pop!_OS (GNOME 46+)
+# Incluye: Comprobaciones previas, Respaldo dconf/GTK, Panel delgado 28px sin
+#          cápsula en Quick Settings, Reloj a la derecha (Just Perfection),
+#          Menú Apple real (Logo Menu), App activa (Window Title Is Back),
+#          Menú Global (Fildem + appmenu-gtk-module), Lupa (spotlight@nin),
+#          Desenfoque real (Blur my Shell), Widgets Liquid Glass, Dock con lupa
+#          parabólica + Launchpad oscuro (Dash2Dock Animated), Controles -a alt,
+#          Tematización Flatpak/Snap, Bordes finos (1px), Resalte Azul (#0A84FF),
+#          GTK2/3/4 (Libadwaita), Terminal 72% opacidad sin parpadeo, Firefox
+#          Safari, Iconos, Cursores, Sonidos Big Sur, Magic Lamp, Rounded Window
+#          Corners, Search Light, Clipboard Indicator, Fondos Dinámicos por horas
+#          + NTP + Night Shift, CLI (customize-mactahoe), Fusuma (3/4 dedos),
+#          Apps con MimeType (Apple TV X11) y Atajos completos macOS.
 # =============================================================================
 
 GREEN='\033[0;32m'
@@ -16,14 +22,6 @@ RED='\033[0;31m'
 CYAN='\033[0;36m'
 BLUE='\033[0;34m'
 NC='\033[0m'
-
-WIKI_UA="MacGNOME-Installer/1.0 (https://github.com/vinceliuice/MacTahoe-gtk-theme)"
-
-# 0. Solicitar y mantener activo el ticket sudo si no se lanzó directamente como root
-if [ "$(id -u)" -ne 0 ]; then
-    sudo -v || { echo -e "${RED}Se requieren permisos de administrador (sudo).${NC}"; exit 1; }
-    ( while true; do sudo -n true; sleep 55; kill -0 "$$" 2>/dev/null || exit; done ) &
-fi
 
 # 1. Detectar el usuario real aunque se ejecute con sudo
 if [ -n "${SUDO_USER:-}" ]; then
@@ -56,8 +54,6 @@ fi
 REAL_DBUS="${REAL_DBUS:-unix:path=/run/user/$REAL_UID/bus}"
 REAL_DISPLAY="${REAL_DISPLAY:-${DISPLAY:-:0}}"
 REAL_WAYLAND="${REAL_WAYLAND:-${WAYLAND_DISPLAY:-}}"
-SESSION_TYPE="x11"
-[ -n "$REAL_WAYLAND" ] && SESSION_TYPE="wayland"
 
 run_as_user() {
     if [ "$(id -u)" -eq 0 ]; then
@@ -78,38 +74,91 @@ run_as_user() {
 
 wait_for_apt() {
     local tries=0
-    while sudo fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || \
-          sudo fuser /var/lib/dpkg/lock >/dev/null 2>&1 || \
-          sudo fuser /var/lib/apt/lists/lock >/dev/null 2>&1 || \
-          sudo fuser /var/cache/apt/archives/lock >/dev/null 2>&1; do
+    while sudo fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || sudo fuser /var/lib/apt/lists/lock >/dev/null 2>&1; do
         tries=$((tries + 1))
         [ "$tries" -ge 30 ] && break
         sleep 2
     done
 }
 
-repair_dpkg_state() {
-    wait_for_apt
-    sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a >/dev/null 2>&1 || true
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -f -y >/dev/null 2>&1 || true
+install_gnome_ext() {
+    local UUID="$1"
+    local EXT_DIR="$REAL_HOME/.local/share/gnome-shell/extensions"
+    echo -e "${BLUE}   ⬇️  Instalando extensión: $UUID ...${NC}"
+    run_as_user python3 - "$UUID" "$EXT_DIR" << 'EOF'
+import sys, os, json, urllib.request, zipfile, io, subprocess, re
+
+uuid, ext_dir = sys.argv[1], sys.argv[2]
+ver_out = subprocess.getoutput("gnome-shell --version")
+m = re.search(r'(\d+)', ver_out)
+shell_ver = m.group(1) if m else "46"
+
+info_url = f"https://extensions.gnome.org/extension-info/?uuid={uuid}&shell_version={shell_ver}"
+try:
+    req = urllib.request.Request(info_url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode())
+    dl_url = "https://extensions.gnome.org" + data["download_url"]
+    req_zip = urllib.request.Request(dl_url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req_zip, timeout=30) as zresp:
+        target = os.path.join(ext_dir, uuid)
+        os.makedirs(target, exist_ok=True)
+        with zipfile.ZipFile(io.BytesIO(zresp.read())) as zf:
+            zf.extractall(target)
+except Exception:
+    pass
+EOF
+    if [ -d "$EXT_DIR/$UUID/schemas" ]; then
+        run_as_user glib-compile-schemas "$EXT_DIR/$UUID/schemas/" 2>/dev/null || true
+    fi
+    run_as_user gnome-extensions enable "$UUID" 2>/dev/null || true
 }
 
 clear
 echo -e "${CYAN}╔══════════════════════════════════════════════════════════════════╗${NC}"
 echo -e "${CYAN}║         🍏 Instalador Definitivo macOS Tahoe para GNOME          ║${NC}"
 echo -e "${CYAN}╚══════════════════════════════════════════════════════════════════╝${NC}"
-echo -e "${BLUE}   👤 Usuario: $REAL_USER (UID: $REAL_UID) | Sesión: $SESSION_TYPE ($REAL_DISPLAY)${NC}"
+echo -e "${BLUE}   👤 Usuario: $REAL_USER (UID: $REAL_UID) | DISPLAY: $REAL_DISPLAY${NC}"
 echo -e "${BLUE}   🔌 D-Bus: $REAL_DBUS${NC}"
 
-if ! curl -Is --max-time 8 https://github.com >/dev/null 2>&1; then
-    echo -e "${RED}   ✖ Sin conexión a GitHub. Verifica tu red antes de continuar.${NC}"
+# =============================================================================
+# COMPROBACIONES PREVIAS (PRE-FLIGHT CHECKS)
+# =============================================================================
+echo -e "\n${YELLOW}🛡️  Verificando entorno, conexión y espacio disponible...${NC}"
+
+if ! command -v gnome-shell >/dev/null 2>&1; then
+    echo -e "${RED}   ✖ GNOME Shell no detectado. Este instalador es exclusivo para GNOME.${NC}"
+    exit 1
+fi
+GNOME_VER=$(gnome-shell --version 2>/dev/null || echo "GNOME")
+
+if ! curl -s --head --max-time 8 https://github.com >/dev/null 2>&1; then
+    echo -e "${RED}   ✖ Sin conexión a internet (no se pudo contactar a GitHub). Verifica tu red.${NC}"
     exit 1
 fi
 
+AVAIL_MB=$(df -Pm "$REAL_HOME" 2>/dev/null | awk 'NR==2 {print $4}')
+if [ -n "$AVAIL_MB" ] && [ "$AVAIL_MB" -lt 2048 ]; then
+    echo -e "${YELLOW}   ⚠️  Espacio libre bajo (${AVAIL_MB} MB). Se recomiendan al menos 2048 MB.${NC}"
+else
+    echo -e "${GREEN}   ✓ $GNOME_VER | Conexión OK | Espacio libre: ${AVAIL_MB:-OK} MB${NC}"
+fi
+
 # =============================================================================
-# PASO 0: ESTRUCTURA DE DIRECTORIOS Y LOGOTIPO OFICIAL DE APPLE
+# PASO 0: RESPALDO AUTOMÁTICO, DIRECTORIOS Y LOGO DE APPLE LIMPIO
 # =============================================================================
-echo -e "\n${YELLOW}🔐 [0/12] Preparando directorios y desbloqueando permisos de usuario...${NC}"
+echo -e "\n${YELLOW}🔐 [0/12] Creando respaldo automático, directorios y logo de Apple...${NC}"
+
+BACKUP_DIR="$REAL_HOME/.macos-theme-backup/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$BACKUP_DIR"
+if command -v dconf >/dev/null 2>&1; then
+    run_as_user dconf dump / > "$BACKUP_DIR/dconf-backup.ini" 2>/dev/null || true
+fi
+[ -d "$REAL_HOME/.config/gtk-3.0" ] && cp -r "$REAL_HOME/.config/gtk-3.0" "$BACKUP_DIR/gtk-3.0" 2>/dev/null || true
+[ -d "$REAL_HOME/.config/gtk-4.0" ] && cp -r "$REAL_HOME/.config/gtk-4.0" "$BACKUP_DIR/gtk-4.0" 2>/dev/null || true
+[ -f "$REAL_HOME/.gtkrc-2.0" ] && cp "$REAL_HOME/.gtkrc-2.0" "$BACKUP_DIR/gtkrc-2.0" 2>/dev/null || true
+sudo chown -R "$REAL_USER:$REAL_GID" "$REAL_HOME/.macos-theme-backup" 2>/dev/null || true
+echo -e "${GREEN}   ✓ Respaldo guardado en: $BACKUP_DIR${NC}"
 
 mkdir -p "$REAL_HOME/.local/share/applications"
 mkdir -p "$REAL_HOME/.local/share/icons/hicolor/256x256/apps"
@@ -123,50 +172,67 @@ mkdir -p "$REAL_HOME/.themes"
 mkdir -p "$REAL_HOME/.icons"
 mkdir -p "$REAL_HOME/.config/rofi"
 mkdir -p "$REAL_HOME/.config/autostart"
-mkdir -p "$REAL_HOME/.config/systemd/user"
 mkdir -p "$REAL_HOME/.config/gtk-3.0"
 mkdir -p "$REAL_HOME/.config/gtk-4.0"
 mkdir -p "$REAL_HOME/.config/fusuma"
-sudo mkdir -p /usr/share/themes /usr/share/icons /usr/share/sounds /usr/share/backgrounds/macos-dynamic /usr/share/gnome-background-properties /usr/share/pixmaps
+mkdir -p "$REAL_HOME/.config/iptvnator"
+sudo mkdir -p /usr/share/themes /usr/share/icons /usr/share/sounds /usr/share/backgrounds/Dynamic_Wallpapers /usr/share/gnome-background-properties /usr/share/pixmaps
 
-echo -e "${BLUE}    ⬇️  Descargando logotipo oficial de Apple (White SVG)...${NC}"
-sudo rm -f /usr/share/pixmaps/apple-logo.svg
-sudo curl -fsSL -A "$WIKI_UA" "https://upload.wikimedia.org/wikipedia/commons/3/31/Apple_logo_white.svg" -o /usr/share/pixmaps/apple-logo.svg || true
-
-# Respaldo vectorial local si Wikimedia no está accesible
-if [ ! -s "/usr/share/pixmaps/apple-logo.svg" ] || ! grep -qi "<svg" /usr/share/pixmaps/apple-logo.svg 2>/dev/null; then
-    cat > /tmp/apple-logo.svg << 'EOF'
+cat > /tmp/apple-logo.svg << 'EOF'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 170" width="100%" height="100%">
   <path fill="#FFFFFF" d="M150.37 130.25c-2.45 5.66-5.35 10.87-8.71 15.66-4.58 6.53-8.33 11.05-11.22 13.56-4.48 4.12-9.28 6.23-14.42 6.35-3.69 0-8.14-1.05-13.32-3.18-5.19-2.12-9.97-3.17-14.34-3.17-4.58 0-9.49 1.05-14.75 3.17-5.26 2.13-9.5 3.24-12.74 3.35-4.35.13-9.13-1.9-14.34-6.08-3.69-3.03-7.61-7.82-11.77-14.37-5.93-9.28-10.76-19.99-14.47-32.12-3.71-12.13-5.56-23.36-5.56-33.68 0-12.87 3.22-23.47 9.65-31.78 6.44-8.31 14.54-12.63 24.31-12.96 4.92 0 10.35 1.49 16.29 4.46 5.93 2.97 9.77 4.51 11.51 4.62 1.45 0 5.64-1.78 12.56-5.34 6.93-3.56 13.06-5.07 18.39-4.54 13.65 1.1 23.91 6.49 30.78 16.17-12.19 7.39-18.15 17.65-17.88 30.78.27 10.27 4.28 18.82 12.02 25.65 5.46 4.86 11.97 7.79 19.53 8.79-1.57 4.79-3.43 9.69-5.58 14.69zM119.22 31.01c0 8.05-2.94 15.56-8.82 22.53-7.09 8.28-15.65 13.05-24.91 12.3-.19-.96-.29-2.01-.29-3.15 0-7.73 3.25-15.99 9.75-23.23 3.11-3.51 7.06-6.42 11.85-8.73 4.79-2.31 9.33-3.59 13.62-3.84.13 1.42.2 2.79.2 4.12z"/>
 </svg>
 EOF
-    sudo mv /tmp/apple-logo.svg /usr/share/pixmaps/apple-logo.svg
-fi
-
+sudo mv /tmp/apple-logo.svg /usr/share/pixmaps/apple-logo.svg
 sudo chmod 644 /usr/share/pixmaps/apple-logo.svg
+
+# Icono de Launchpad oscuro estilo macOS
+cat > /tmp/launchpad-dark.svg << 'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3A3A3C"/>
+      <stop offset="100%" stop-color="#1C1C1E"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="115" fill="url(#bg)"/>
+  <rect x="92" y="92" width="90" height="90" rx="22" fill="#FF3B30"/>
+  <rect x="211" y="92" width="90" height="90" rx="22" fill="#FF9500"/>
+  <rect x="330" y="92" width="90" height="90" rx="22" fill="#FFCC00"/>
+  <rect x="92" y="211" width="90" height="90" rx="22" fill="#34C759"/>
+  <rect x="211" y="211" width="90" height="90" rx="22" fill="#5AC8FA"/>
+  <rect x="330" y="211" width="90" height="90" rx="22" fill="#0A84FF"/>
+  <rect x="92" y="330" width="90" height="90" rx="22" fill="#5856D6"/>
+  <rect x="211" y="330" width="90" height="90" rx="22" fill="#AF52DE"/>
+  <rect x="330" y="330" width="90" height="90" rx="22" fill="#FF2D55"/>
+</svg>
+EOF
+sudo mv /tmp/launchpad-dark.svg /usr/share/pixmaps/launchpad-dark.svg
+sudo chmod 644 /usr/share/pixmaps/launchpad-dark.svg
+
 sudo chown -R "$REAL_USER:$REAL_GID" "$REAL_HOME/.local" "$REAL_HOME/.config" "$REAL_HOME/.cache" "$REAL_HOME/.themes" "$REAL_HOME/.icons" "$WORKDIR" 2>/dev/null || true
 chmod -R u+rwX "$REAL_HOME/.config" "$REAL_HOME/.local" 2>/dev/null || true
 
-echo -e "${GREEN}   ✓ Directorios y logo de Apple listos${NC}"
+echo -e "${GREEN}   ✓ Directorios, logo Apple y Launchpad oscuro listos${NC}"
 
 # =============================================================================
-# PASO 1: DEPENDENCIAS DEL SISTEMA, COMPILADORES GTK Y UTILIDADES GNOME
+# PASO 1: DEPENDENCIAS DEL SISTEMA, COMPILADORES GTK Y MENÚ GLOBAL (APPMENU)
 # =============================================================================
-echo -e "\n${YELLOW}📦 [1/12] Instalando dependencias del sistema, compiladores GTK y herramientas GNOME...${NC}"
+echo -e "\n${YELLOW}📦 [1/12] Instalando dependencias del sistema, GTK y módulos de Menú Global...${NC}"
 
-repair_dpkg_state
 wait_for_apt
 sudo apt-get update -qq 2>/dev/null || true
 
 PKGS=(
     wget curl git unzip sassc libglib2.0-dev-bin libxml2-utils
     gtk2-engines-murrine gtk2-engines-pixbuf libgdk-pixbuf2.0-dev imagemagick dialog optipng
-    wmctrl xdotool x11-utils xinput libinput-tools ruby ruby-dev build-essential
+    wmctrl xdotool x11-utils xinput libinput-tools ruby ruby-dev
     rofi qt5ct qt5-style-plugins dconf-cli plymouth plymouth-themes ufw flatpak
-    python3 python3-gi gir1.2-gtk-3.0 gir1.2-dbusmenu-glib-0.4 libnotify-bin
+    python3 python3-gi python3-pip python3-dbus gir1.2-gtk-3.0 libnotify-bin
+    appmenu-gtk2-module appmenu-gtk3-module bamfdaemon gir1.2-bamf-3 libkeybinder-3.0-0
     alsa-utils pulseaudio-utils sox libcanberra-gtk-module libcanberra-gtk3-module
-    gnome-terminal gnome-shell-extensions gnome-shell-extension-prefs gnome-tweaks gnome-sushi
-    gnome-shell-extension-dashtodock gnome-shell-extension-manager pipx
+    gnome-terminal gnome-shell-extensions gnome-tweaks gnome-sushi
+    gnome-shell-extension-manager
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good
     gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
 )
@@ -177,15 +243,11 @@ for pkg in "${PKGS[@]}"; do
 done
 
 wait_for_apt
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libfuse2t64 >/dev/null 2>&1 || \
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libfuse2 >/dev/null 2>&1 || true
-
-if command -v gem &>/dev/null && ! command -v fusuma &>/dev/null; then
-    sudo gem install --no-document fusuma >/dev/null 2>&1 || true
-fi
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libfuse2 >/dev/null 2>&1 || \
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libfuse2t64 >/dev/null 2>&1 || true
 
 sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
-echo -e "${GREEN}   ✓ Dependencias instaladas correctamente${NC}"
+echo -e "${GREEN}   ✓ Dependencias y módulos de Menú Global instalados correctamente${NC}"
 
 # =============================================================================
 # PASO 2: FUENTES APPLE (SF PRO, SF MONO, NEW YORK) Y FONTCONFIG
@@ -233,15 +295,16 @@ run_as_user gsettings set org.gnome.desktop.interface font-hinting 'slight'
 echo -e "${GREEN}   ✓ Fuentes Apple instaladas y activadas en GNOME${NC}"
 
 # =============================================================================
-# PASO 3: TEMA MACTAHOE (AZUL + MANZANA EN ESQUINA SUPERIOR IZQUIERDA)
+# PASO 3: TEMA MACTAHOE (-a alt), FLATPAK/SNAP, PANEL 28PX SIN CÁPSULA Y GTK2/3/4
 # =============================================================================
-echo -e "\n${YELLOW}🎨 [3/12] Compilando Tema MacTahoe (Resalte Azul + Manzana en Panel), Iconos y Cursores...${NC}"
+echo -e "\n${YELLOW}🎨 [3/12] Compilando MacTahoe (-a alt), Flatpak/Snap, Panel 28px, Bordes 1px, Iconos y Cursores...${NC}"
 
 SCREEN_WIDTH=$(xrandr --current 2>/dev/null | grep '*' | head -1 | awk '{print $1}' | cut -d'x' -f1 || echo "1920")
 ICON_BOLD_FLAG=""
 [ "${SCREEN_WIDTH:-1920}" -ge 3840 ] && ICON_BOLD_FLAG="-b"
 
-echo -e "${BLUE}    ⬇️  Descargando y compilando MacTahoe GTK/Shell Theme (Azul)...${NC}"
+# 3.1 Tema GTK + GNOME Shell + Libadwaita (-a alt) + Flatpak/Snap + Firefox Safari
+echo -e "${BLUE}   ⬇️  Descargando y compilando MacTahoe GTK/Shell Theme...${NC}"
 rm -rf /tmp/macos-gtk-theme
 git clone --depth=1 https://github.com/vinceliuice/MacTahoe-gtk-theme.git /tmp/macos-gtk-theme 2>/dev/null || \
 git clone --depth=1 https://github.com/vinceliuice/WhiteSur-gtk-theme.git /tmp/macos-gtk-theme 2>/dev/null || true
@@ -250,69 +313,118 @@ if [ -d "/tmp/macos-gtk-theme" ]; then
     find /tmp/macos-gtk-theme -type f -name "*.sh" -exec sed -i 's/xfce4-panel -r/true/g' {} + 2>/dev/null || true
     chown -R "$REAL_USER:$REAL_GID" /tmp/macos-gtk-theme
 
-    run_as_user bash -c "cd /tmp/macos-gtk-theme && ./install.sh -d '$REAL_HOME/.themes' -c dark -c light -t default -l --round" || \
+    run_as_user bash -c "cd /tmp/macos-gtk-theme && ./install.sh -d '$REAL_HOME/.themes' -c dark -c light -t default -a alt --round" || \
+    run_as_user bash -c "cd /tmp/macos-gtk-theme && ./install.sh -d '$REAL_HOME/.themes' -c dark -c light -t default --round" || \
     run_as_user bash -c "cd /tmp/macos-gtk-theme && ./install.sh -d '$REAL_HOME/.themes' -c dark -c light -t default" || true
+
+    # Libadwaita en modo oscuro explícito con botones 2.ª gen (-a alt)
+    run_as_user bash -c "cd /tmp/macos-gtk-theme && ./install.sh -l -c dark -t default -a alt --round" || \
+    run_as_user bash -c "cd /tmp/macos-gtk-theme && ./install.sh -l -c dark -t default --round" || \
+    run_as_user bash -c "cd /tmp/macos-gtk-theme && ./install.sh -l -c dark" || true
 
     cp -r "$REAL_HOME/.themes"/* "$REAL_HOME/.local/share/themes/" 2>/dev/null || true
     sudo cp -r "$REAL_HOME/.themes"/* /usr/share/themes/ 2>/dev/null || true
 
     if [ -f "/tmp/macos-gtk-theme/tweaks.sh" ]; then
-        run_as_user bash -c "cd /tmp/macos-gtk-theme && ./tweaks.sh -g -b default >/dev/null 2>&1" || true
+        ( cd /tmp/macos-gtk-theme && sudo ./tweaks.sh -g -b default >/dev/null 2>&1 ) || true
+        run_as_user bash -c "cd /tmp/macos-gtk-theme && ./tweaks.sh -F" >/dev/null 2>&1 || true
+        ( cd /tmp/macos-gtk-theme && sudo ./tweaks.sh -s >/dev/null 2>&1 ) || true
+        if command -v firefox >/dev/null 2>&1; then
+            run_as_user bash -c "cd /tmp/macos-gtk-theme && ./tweaks.sh -f" || true
+        fi
     fi
     rm -rf /tmp/macos-gtk-theme
 fi
 
-for shell_css in "$REAL_HOME/.local/share/themes"/*/gnome-shell/gnome-shell.css "$REAL_HOME/.themes"/*/gnome-shell/gnome-shell.css /usr/share/themes/*/gnome-shell/gnome-shell.css; do
-    if [ -f "$shell_css" ] && [[ "$shell_css" == *"Tahoe"* || "$shell_css" == *"WhiteSur"* ]]; then
-        grep -q "panelActivities.panel-button" "$shell_css" 2>/dev/null || sudo bash -c "cat >> '$shell_css'" << 'EOF'
+# Inyectar CSS: Panel 28px, quitar cápsula de Quick Settings y fallback de Manzana
+sudo python3 - "$REAL_HOME" << 'EOF'
+import sys, glob, re
 
-/* Forzar Logo de Apple en botón superior izquierdo (GNOME 40-48 / Zorin OS Menu & Activities) */
-#panel #panelActivities.panel-button,
-#panel .panel-button.activities-button,
-#panel .zorin-menu-button,
-#panel .panel-button.zorin-menu-button,
-#panel #panel-activities {
+real_home = sys.argv[1]
+NEW_CSS = """
+/* MACOS_SLIM_PANEL_28PX: Barra superior delgada estilo macOS sin cápsula Quick Settings */
+#panel {
+    height: 28px !important;
+    min-height: 28px !important;
+    font-size: 9.5pt !important;
+    font-weight: 500 !important;
+}
+#panel .panel-button {
+    padding: 0 8px !important;
+    margin: 0 !important;
+    min-height: 28px !important;
+    -natural-hpadding: 8px !important;
+    -minimum-hpadding: 6px !important;
+    background-color: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 6px !important;
+}
+#panel .panel-button:hover,
+#panel .panel-button:active,
+#panel .panel-button:checked {
+    background-color: rgba(255, 255, 255, 0.14) !important;
+    box-shadow: none !important;
+}
+#panel .clock-display,
+#panel .clock-display StLabel,
+#panel .clock {
+    padding: 0 4px !important;
+    margin: 0 !important;
+    font-size: 9.5pt !important;
+    font-weight: 600 !important;
+    color: #FFFFFF !important;
+}
+#panel .panel-button .system-status-icon {
+    icon-size: 14px !important;
+    padding: 0 4px !important;
+}
+#panel #panelActivities.panel-button {
     background-image: url("file:///usr/share/pixmaps/apple-logo.svg") !important;
     background-repeat: no-repeat !important;
     background-position: center center !important;
-    background-size: 18px 18px !important;
-    min-width: 44px !important;
+    background-size: 14px 14px !important;
+    width: 36px !important;
+    min-width: 36px !important;
+    padding: 0px 6px !important;
     color: transparent !important;
 }
-#panel #panelActivities.panel-button > *,
+#panel #panelActivities.panel-button *,
 #panel #panelActivities.panel-button .workspace-dots,
-#panel #panelActivities.panel-button .workspace-dot,
-#panel .panel-button.activities-button > *,
-#panel .zorin-menu-button > *,
-#panel .panel-button.zorin-menu-button > *,
-#panel #panel-activities > * {
+#panel #panelActivities.panel-button .workspace-dot {
     background-color: transparent !important;
     background-image: none !important;
+    background: transparent !important;
     border: none !important;
+    border-color: transparent !important;
     box-shadow: none !important;
-    opacity: 0 !important;
-    width: 0 !important;
-    margin: 0 !important;
-    padding: 0 !important;
+    color: transparent !important;
+    width: 0px !important;
+    height: 0px !important;
+    min-width: 0px !important;
+    min-height: 0px !important;
+    margin: 0px !important;
+    padding: 0px !important;
+    spacing: 0px !important;
 }
+"""
+
+patterns = [
+    f"{real_home}/.local/share/themes/*/gnome-shell/gnome-shell.css",
+    f"{real_home}/.themes/*/gnome-shell/gnome-shell.css",
+    "/usr/share/themes/*/gnome-shell/gnome-shell.css",
+]
+
+for pat in patterns:
+    for path in glob.glob(pat):
+        if "Tahoe" not in path and "WhiteSur" not in path:
+            continue
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            content = f.read()
+        content = re.sub(r"\n/\* MACOS_SLIM_PANEL_.*", "", content, flags=re.S)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content.rstrip() + "\n" + NEW_CSS)
 EOF
-    fi
-done
-
-for z_icon in /usr/share/icons/*/*/apps/*zorin*icon*.svg \
-              /usr/share/icons/*/*/apps/start-here*.svg \
-              /usr/share/icons/*/scalable/apps/zorin-icon.svg \
-              /usr/share/gnome-shell/extensions/zorin-menu*/*.svg \
-              /usr/share/gnome-shell/extensions/zorin-menu*/*zorin*.svg; do
-    if [ -f "$z_icon" ]; then
-        sudo cp /usr/share/pixmaps/apple-logo.svg "$z_icon" 2>/dev/null || true
-    fi
-done
-
-run_as_user gsettings set org.gnome.shell.extensions.zorin-menu menu-text "" 2>/dev/null || true
-run_as_user gsettings set org.gnome.shell.extensions.zorin-menu icon-type 'custom' 2>/dev/null || true
-run_as_user gsettings set org.gnome.shell.extensions.zorin-menu custom-icon '/usr/share/pixmaps/apple-logo.svg' 2>/dev/null || true
-run_as_user gsettings set org.gnome.shell.extensions.zorin-menu icon-size 22 2>/dev/null || true
 
 GTK_THEME_DARK="MacTahoe-Dark"
 GTK_THEME_LIGHT="MacTahoe-Light"
@@ -329,7 +441,8 @@ for t in "MacTahoe-Light" "MacTahoe-light" "WhiteSur-Light" "WhiteSur-light"; do
     fi
 done
 
-echo -e "${BLUE}    ⬇️  Descargando e instalando MacTahoe Icon Theme...${NC}"
+# 3.2 Tema de Iconos
+echo -e "${BLUE}   ⬇️  Descargando e instalando MacTahoe Icon Theme...${NC}"
 rm -rf /tmp/macos-icon-theme
 git clone --depth=1 https://github.com/vinceliuice/MacTahoe-icon-theme.git /tmp/macos-icon-theme 2>/dev/null || \
 git clone --depth=1 https://github.com/vinceliuice/WhiteSur-icon-theme.git /tmp/macos-icon-theme 2>/dev/null || true
@@ -350,7 +463,8 @@ for i in "MacTahoe-dark" "MacTahoe" "WhiteSur-dark" "WhiteSur"; do
     fi
 done
 
-echo -e "${BLUE}    ⬇️  Descargando e instalando Cursores macOS...${NC}"
+# 3.3 Tema de Cursores
+echo -e "${BLUE}   ⬇️  Descargando e instalando Cursores macOS...${NC}"
 rm -rf /tmp/macos-cursors
 git clone --depth=1 https://github.com/vinceliuice/WhiteSur-cursors.git /tmp/macos-cursors 2>/dev/null || true
 if [ -d "/tmp/macos-cursors/dist" ]; then
@@ -360,7 +474,9 @@ if [ -d "/tmp/macos-cursors/dist" ]; then
 fi
 CURSOR_THEME_NAME="WhiteSur-cursors"
 
+# 3.4 Configurar Color de Resalte AZUL (#0A84FF), Fecha/Hora visibles y Bordes Finos (1px)
 run_as_user gsettings set org.gnome.desktop.interface accent-color 'blue'
+run_as_user gsettings set org.gnome.desktop.interface clock-show-date true
 run_as_user gsettings set org.gnome.desktop.interface gtk-theme "$GTK_THEME_DARK"
 run_as_user gsettings set org.gnome.desktop.wm.preferences theme "$GTK_THEME_DARK"
 run_as_user gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
@@ -382,42 +498,99 @@ selection { background-color: #0A84FF; color: #FFFFFF; }
 EOF
 done
 
-cat > "$REAL_HOME/.config/gtk-3.0/settings.ini" << EOF
-[Settings]
-gtk-theme-name=$GTK_THEME_DARK
-gtk-icon-theme-name=$ICON_THEME_NAME
-gtk-font-name=SF Pro Text 11
-gtk-cursor-theme-name=$CURSOR_THEME_NAME
+# Inyectar bordes finos (1px) y barras de título compactas estilo macOS en GTK3 y GTK4
+python3 - "$REAL_HOME" << 'EOF'
+import sys, os, re
+
+real_home = sys.argv[1]
+MACOS_BORDERS_CSS = """
+/* MACOS_THIN_BORDERS: Bordes finos (1px) y barras de título compactas estilo macOS */
+window.csd,
+window.csd decoration,
+window.solid-csd decoration {
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    outline: none !important;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(0, 0, 0, 0.35) !important;
+}
+
+headerbar,
+.titlebar {
+    min-height: 32px !important;
+    padding-top: 0px !important;
+    padding-bottom: 0px !important;
+}
+
+headerbar button,
+.titlebar button {
+    margin-top: 2px !important;
+    margin-bottom: 2px !important;
+}
+"""
+
+for rel in [".config/gtk-3.0/gtk.css", ".config/gtk-4.0/gtk.css"]:
+    path = os.path.join(real_home, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    content = open(path, "r", encoding="utf-8", errors="ignore").read() if os.path.exists(path) else ""
+    content = re.sub(r"\n/\* MACOS_THIN_BORDERS:.*", "", content, flags=re.S)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(content.rstrip() + "\n" + MACOS_BORDERS_CSS)
+EOF
+
+# Configurar GTK3 (incluyendo exportación de Menú Global vía appmenu-gtk-module)
+python3 - "$REAL_HOME/.config/gtk-3.0/settings.ini" "$GTK_THEME_DARK" "$ICON_THEME_NAME" "$CURSOR_THEME_NAME" << 'EOF'
+import sys, os, configparser
+
+path, theme, icon, cursor = sys.argv[1:5]
+os.makedirs(os.path.dirname(path), exist_ok=True)
+cp = configparser.RawConfigParser()
+cp.optionxform = str
+if os.path.exists(path):
+    cp.read(path, encoding="utf-8")
+if not cp.has_section("Settings"):
+    cp.add_section("Settings")
+
+cp.set("Settings", "gtk-theme-name", theme)
+cp.set("Settings", "gtk-icon-theme-name", icon)
+cp.set("Settings", "gtk-font-name", "SF Pro Text 11")
+cp.set("Settings", "gtk-cursor-theme-name", cursor)
+cp.set("Settings", "gtk-cursor-theme-size", "24")
+cp.set("Settings", "gtk-application-prefer-dark-theme", "1")
+cp.set("Settings", "gtk-decoration-layout", "close,minimize,maximize:")
+
+existing_mods = cp.get("Settings", "gtk-modules").strip('"') if cp.has_option("Settings", "gtk-modules") else ""
+mods = [m.strip() for m in existing_mods.split(":") if m.strip()]
+if "appmenu-gtk-module" not in mods:
+    mods.append("appmenu-gtk-module")
+cp.set("Settings", "gtk-modules", '"' + ":".join(mods) + '"')
+
+with open(path, "w", encoding="utf-8") as f:
+    cp.write(f, space_around_delimiters=False)
+EOF
+
+# Compatibilidad con aplicaciones antiguas GTK2 + exportación de Menú Global
+cat > "$REAL_HOME/.gtkrc-2.0" << EOF
+gtk-theme-name="$GTK_THEME_DARK"
+gtk-icon-theme-name="$ICON_THEME_NAME"
+gtk-font-name="SF Pro Text 11"
+gtk-cursor-theme-name="$CURSOR_THEME_NAME"
 gtk-cursor-theme-size=24
-gtk-application-prefer-dark-theme=1
-gtk-decoration-layout=close,minimize,maximize:
+gtk-modules="appmenu-gtk-module"
 EOF
 
 if ! grep -q "QT_QPA_PLATFORMTHEME=qt5ct" /etc/environment 2>/dev/null; then
     echo "QT_QPA_PLATFORMTHEME=qt5ct" | sudo tee -a /etc/environment >/dev/null 2>&1 || true
 fi
 
-echo -e "${GREEN}    ✓ Tema ($GTK_THEME_DARK), Manzana Superior Izquierda y Resalte Azul aplicados${NC}"
+echo -e "${GREEN}   ✓ Tema ($GTK_THEME_DARK), Flatpak/Snap, Panel 28px sin cápsula y GTK2/3/4 aplicados${NC}"
 
 # =============================================================================
-# PASO 4: EXTENSIONES GNOME (PURGA DE CRASHES, BLUR MY SHELL, MAGIC LAMP Y DOCK)
+# PASO 4: EXTENSIONES GNOME (BARRA macOS, MENÚ GLOBAL FILDEM, LUPA, BLUR, WIDGETS, DOCK)
 # =============================================================================
-echo -e "\n${YELLOW}🧩 [4/12] Limpiando extensiones conflictivas y activando Blur my Shell, Magic Lamp y Dock...${NC}"
+echo -e "\n${YELLOW}🧩 [4/12] Instalando Barra macOS, Menú Global (Fildem), Lupa, Blur, Widgets y Dock...${NC}"
 
 EXT_DIR="$REAL_HOME/.local/share/gnome-shell/extensions"
 
-# Purgar extensión defectuosa lg-driver@liquid-glass.test (provoca cierre en bucle de GNOME Shell)
-run_as_user gnome-extensions disable lg-driver@liquid-glass.test
-rm -rf "$EXT_DIR/lg-driver@liquid-glass.test"
-sudo rm -rf /usr/share/gnome-shell/extensions/lg-driver@liquid-glass.test
-
-# Desactivar docks nativos y extensiones que sobrescriben GTK4 Libadwaita
-run_as_user gnome-extensions disable ubuntu-dock@ubuntu.com
-run_as_user gnome-extensions disable zorin-taskbar@zorinos.com
-run_as_user gnome-extensions disable zorin-dash@zorinos.com
-run_as_user gnome-extensions disable custom-accent-colors@demiskp
-
-# Instalar Compiz Alike Magic Lamp Effect
+# Magic Lamp
 rm -rf /tmp/magic-lamp
 git clone --depth=1 https://github.com/hermes83/compiz-alike-magic-lamp-effect.git /tmp/magic-lamp 2>/dev/null || true
 if [ -d "/tmp/magic-lamp" ]; then
@@ -428,39 +601,87 @@ if [ -d "/tmp/magic-lamp" ]; then
     rm -rf /tmp/magic-lamp
 fi
 
-# Instalar Blur my Shell vía gnome-extensions-cli (para transparencia en panel superior y dock)
-BLUR_UUID="blur-my-shell@aunetx"
-if [ ! -d "$EXT_DIR/$BLUR_UUID" ] && [ ! -d "/usr/share/gnome-shell/extensions/$BLUR_UUID" ]; then
-    run_as_user pipx install gnome-extensions-cli --system-site-packages
-    run_as_user "$REAL_HOME/.local/bin/gext" install "$BLUR_UUID"
+# Widgets de escritorio "Liquid Glass" (Niwmua/liquidglass-gnome-widgets)
+WIDGET_UUID=""
+rm -rf /tmp/lg-widgets
+if git clone --depth=1 https://github.com/Niwmua/liquidglass-gnome-widgets.git /tmp/lg-widgets 2>/dev/null; then
+    META_FILE=$(find /tmp/lg-widgets -maxdepth 3 -name "metadata.json" | head -n 1)
+    if [ -n "$META_FILE" ]; then
+        WIDGET_SRC=$(dirname "$META_FILE")
+        WIDGET_UUID=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['uuid'])" "$META_FILE" 2>/dev/null || true)
+        if [ -n "$WIDGET_UUID" ]; then
+            mkdir -p "$EXT_DIR/$WIDGET_UUID"
+            cp -r "$WIDGET_SRC"/* "$EXT_DIR/$WIDGET_UUID/" 2>/dev/null || true
+            [ -d "$EXT_DIR/$WIDGET_UUID/schemas" ] && glib-compile-schemas "$EXT_DIR/$WIDGET_UUID/schemas/" 2>/dev/null || true
+            echo -e "${GREEN}   ✓ Widgets Liquid Glass instalados ($WIDGET_UUID)${NC}"
+        fi
+    fi
+    rm -rf /tmp/lg-widgets
 fi
+
+# Menú Global: Fildem para GNOME 46+ (extensión fildemGMenu@gonza.com + cliente Python)
+FILDEM_UUID="fildemGMenu@gonza.com"
+rm -rf /tmp/fildem-gnome46
+if git clone --depth=1 https://github.com/sglbl/fildem-for-gnome46.git /tmp/fildem-gnome46 2>/dev/null; then
+    if [ -d "/tmp/fildem-gnome46/$FILDEM_UUID" ]; then
+        mkdir -p "$EXT_DIR/$FILDEM_UUID"
+        cp -r "/tmp/fildem-gnome46/$FILDEM_UUID"/* "$EXT_DIR/$FILDEM_UUID/" 2>/dev/null || true
+        [ -d "$EXT_DIR/$FILDEM_UUID/schemas" ] && run_as_user glib-compile-schemas "$EXT_DIR/$FILDEM_UUID/schemas/" 2>/dev/null || true
+    fi
+    run_as_user pip3 install --user --break-system-packages /tmp/fildem-gnome46 >/dev/null 2>&1 || \
+    run_as_user pip3 install --user /tmp/fildem-gnome46 >/dev/null 2>&1 || true
+    rm -rf /tmp/fildem-gnome46
+fi
+
+# Descargar e instalar extensiones vigentes para GNOME 46+
+install_gnome_ext "just-perfection-desktop@just-perfection"
+install_gnome_ext "logomenu@aryan_k"
+install_gnome_ext "window-title-is-back@fthx"
+install_gnome_ext "spotlight@nin"
+install_gnome_ext "blur-my-shell@aunetx"
+install_gnome_ext "dash2dock-lite@icedman.github.com"
+install_gnome_ext "rounded-window-corners@fxgn"
+install_gnome_ext "search-light@icedman.github.com"
+install_gnome_ext "clipboard-indicator@tudmotu.com"
 
 sudo chown -R "$REAL_USER:$REAL_GID" "$EXT_DIR" 2>/dev/null || true
 
 run_as_user gsettings set org.gnome.shell disable-user-extensions false
+run_as_user gnome-extensions disable ubuntu-dock@ubuntu.com
+run_as_user gnome-extensions disable dash-to-dock@micxgx.gmail.com
+run_as_user gnome-extensions disable app-menu-is-back@fthx
+
 CURRENT_EXTS=$(run_as_user gsettings get org.gnome.shell enabled-extensions)
-UPDATED_EXTS=$(python3 - "$CURRENT_EXTS" << 'EOF'
+UPDATED_EXTS=$(python3 - "$CURRENT_EXTS" "$WIDGET_UUID" "$FILDEM_UUID" << 'EOF'
 import sys, ast
 raw = sys.argv[1].replace("@as ", "").strip()
+widget_uuid = sys.argv[2].strip()
+fildem_uuid = sys.argv[3].strip()
 try:
     lst = ast.literal_eval(raw) if raw else []
 except Exception:
     lst = []
-for conflict in [
-    "lg-driver@liquid-glass.test",
-    "ubuntu-dock@ubuntu.com",
-    "zorin-taskbar@zorinos.com",
-    "zorin-dash@zorinos.com",
-    "custom-accent-colors@demiskp"
-]:
-    if conflict in lst:
-        lst.remove(conflict)
-for ext in [
+for old in ["ubuntu-dock@ubuntu.com", "dash-to-dock@micxgx.gmail.com", "app-menu-is-back@fthx"]:
+    if old in lst:
+        lst.remove(old)
+exts = [
     "user-theme@gnome-shell-extensions.gcampax.github.com",
     "compiz-alike-magic-lamp-effect@hermes83.github.com",
-    "dash-to-dock@micxgx.gmail.com",
-    "blur-my-shell@aunetx"
-]:
+    "just-perfection-desktop@just-perfection",
+    "logomenu@aryan_k",
+    "window-title-is-back@fthx",
+    "spotlight@nin",
+    "blur-my-shell@aunetx",
+    "dash2dock-lite@icedman.github.com",
+    "rounded-window-corners@fxgn",
+    "search-light@icedman.github.com",
+    "clipboard-indicator@tudmotu.com"
+]
+if fildem_uuid:
+    exts.append(fildem_uuid)
+if widget_uuid:
+    exts.append(widget_uuid)
+for ext in exts:
     if ext not in lst:
         lst.append(ext)
 print(str(lst))
@@ -468,43 +689,49 @@ EOF
 )
 run_as_user gsettings set org.gnome.shell enabled-extensions "$UPDATED_EXTS"
 run_as_user gnome-extensions enable user-theme@gnome-shell-extensions.gcampax.github.com
-run_as_user gnome-extensions enable compiz-alike-magic-lamp-effect@hermes83.github.com
-run_as_user gnome-extensions enable dash-to-dock@micxgx.gmail.com
-run_as_user gnome-extensions enable blur-my-shell@aunetx
-
-# Configurar desenfoque translúcido estilo macOS Tahoe en panel y dock
-BLUR_SCHEMA_DIR="$EXT_DIR/$BLUR_UUID/schemas"
-[ ! -d "$BLUR_SCHEMA_DIR" ] && BLUR_SCHEMA_DIR="/usr/share/gnome-shell/extensions/$BLUR_UUID/schemas"
-if [ -d "$BLUR_SCHEMA_DIR" ]; then
-    run_as_user gsettings --schemadir "$BLUR_SCHEMA_DIR" set org.gnome.shell.extensions.blur-my-shell.panel blur true
-    run_as_user gsettings --schemadir "$BLUR_SCHEMA_DIR" set org.gnome.shell.extensions.blur-my-shell.panel static-blur true
-    run_as_user gsettings --schemadir "$BLUR_SCHEMA_DIR" set org.gnome.shell.extensions.blur-my-shell.panel override-background true
-    run_as_user gsettings --schemadir "$BLUR_SCHEMA_DIR" set org.gnome.shell.extensions.blur-my-shell.panel style-panel 0
-    run_as_user gsettings --schemadir "$BLUR_SCHEMA_DIR" set org.gnome.shell.extensions.blur-my-shell.dash-to-dock blur true
-fi
-
+run_as_user gnome-extensions enable "$FILDEM_UUID"
+[ -n "$WIDGET_UUID" ] && run_as_user gnome-extensions enable "$WIDGET_UUID"
 run_as_user gsettings set org.gnome.shell.extensions.user-theme name "$GTK_THEME_DARK"
 run_as_user dconf write /org/gnome/shell/extensions/user-theme/name "'$GTK_THEME_DARK'"
 
-run_as_user gsettings set org.gnome.shell.extensions.user-theme name 'Default'
-sleep 0.4
-run_as_user gsettings set org.gnome.shell.extensions.user-theme name "$GTK_THEME_DARK"
+# 1. Just Perfection: Reloj a la derecha y ocultar botón Actividades (para Logo Menu)
+run_as_user dconf write /org/gnome/shell/extensions/just-perfection/clock-menu-position 1
+run_as_user dconf write /org/gnome/shell/extensions/just-perfection/clock-menu-position-offset 0
+run_as_user dconf write /org/gnome/shell/extensions/just-perfection/activities-button false
 
-DOCK_SCHEMA="org.gnome.shell.extensions.dash-to-dock"
-run_as_user gsettings set "$DOCK_SCHEMA" dock-position 'BOTTOM'
-run_as_user gsettings set "$DOCK_SCHEMA" extend-height false
-run_as_user gsettings set "$DOCK_SCHEMA" dock-fixed false
-run_as_user gsettings set "$DOCK_SCHEMA" autohide true
-run_as_user gsettings set "$DOCK_SCHEMA" intellihide true
-run_as_user gsettings set "$DOCK_SCHEMA" dash-max-icon-size 48
-run_as_user gsettings set "$DOCK_SCHEMA" click-action 'minimize'
-run_as_user gsettings set "$DOCK_SCHEMA" show-trash true
-run_as_user gsettings set "$DOCK_SCHEMA" show-apps-at-top true
-run_as_user gsettings set "$DOCK_SCHEMA" transparency-mode 'DYNAMIC'
-run_as_user gsettings set "$DOCK_SCHEMA" background-opacity 0.4
-run_as_user gsettings set "$DOCK_SCHEMA" hot-keys false
+# 2. Logo Menu: Manzana limpia en esquina superior izquierda
+run_as_user dconf write /org/gnome/shell/extensions/Logo-menu/menu-button-icon-size 16
+run_as_user dconf write /org/gnome/shell/extensions/Logo-menu/hide-icon-shadow true
+run_as_user dconf write /org/gnome/shell/extensions/Logo-menu/use-custom-icon true
+run_as_user dconf write /org/gnome/shell/extensions/Logo-menu/custom-icon-path "'/usr/share/pixmaps/apple-logo.svg'"
 
-echo -e "${GREEN}   ✓ Extensiones estabilizadas, Blur my Shell y Dash-to-Dock configurados${NC}"
+# 3. Window Title Is Back: Solo nombre de la app activa (sin icono, estilo macOS)
+run_as_user dconf write /org/gnome/shell/extensions/window-title-is-back/show-icon false
+run_as_user dconf write /org/gnome/shell/extensions/window-title-is-back/show-app true
+run_as_user dconf write /org/gnome/shell/extensions/window-title-is-back/show-title false
+
+# 4. Blur my Shell: Desenfoque gaussiano real en Panel, Dock, Overview y Aplicaciones
+run_as_user dconf write /org/gnome/shell/extensions/blur-my-shell/panel/blur true
+run_as_user dconf write /org/gnome/shell/extensions/blur-my-shell/overview/blur true
+run_as_user dconf write /org/gnome/shell/extensions/blur-my-shell/dash-to-dock/blur true
+run_as_user dconf write /org/gnome/shell/extensions/blur-my-shell/applications/blur true
+
+# 5. Dash2Dock Animated: Dock inferior con efecto lupa parabólico, rebote y Launchpad oscuro
+D2D="/org/gnome/shell/extensions/dash2dock-lite"
+run_as_user dconf write "$D2D/dock-location" 0
+run_as_user dconf write "$D2D/icon-size" 44
+run_as_user dconf write "$D2D/autohide-dash" true
+run_as_user dconf write "$D2D/show-apps-icon" true
+run_as_user dconf write "$D2D/apps-icon-front" true
+run_as_user dconf write "$D2D/animation-magnify" 0.5
+run_as_user dconf write "$D2D/animation-bounce" true
+run_as_user dconf write "$D2D/apps-icon" "'/usr/share/pixmaps/launchpad-dark.svg'"
+
+# 6. Rounded Window Corners Reborn: Bordes finos (1px)
+run_as_user dconf write /org/gnome/shell/extensions/rounded-window-corners-reborn/border-width 1
+run_as_user dconf write /org/gnome/shell/extensions/rounded-window-corners-reborn/border-color "(1.0, 1.0, 1.0, 0.12)"
+
+echo -e "${GREEN}   ✓ Barra macOS, Menú Global Fildem, Lupa, Blur, Widgets y Dash2Dock configurados${NC}"
 
 # =============================================================================
 # PASO 5: SONIDOS macOS BIG SUR Y STARTUP CHIME
@@ -555,16 +782,23 @@ if [ -d "/tmp/apple-mac-plymouth/apple-mac-plymouth" ]; then
 fi
 
 # =============================================================================
-# PASO 7: APLICACIONES (LOCALSEND, APPLE TV, APPLE MUSIC, OFFICE, SAFARI, FINDER)
+# PASO 7: APLICACIONES (LOCALSEND, APPLE TV X11, APPLE MUSIC, OFFICE, SAFARI, FINDER)
 # =============================================================================
-echo -e "\n${YELLOW}🎵 [7/12] Instalando LocalSend, Apple TV, Apple Music, Office, Safari y Finder...${NC}"
+echo -e "\n${YELLOW}🎵 [7/12] Instalando LocalSend, Apple TV (X11), Apple Music, Office, Safari y Finder...${NC}"
 
+APP_DIR="$REAL_HOME/.local/share/applications"
 APP_ICON_DIR="$REAL_HOME/.local/share/icons/hicolor/256x256/apps"
-APP_ICON_SCALABLE="$REAL_HOME/.local/share/icons/hicolor/scalable/apps"
-mkdir -p "$APP_ICON_DIR" "$APP_ICON_SCALABLE"
+SCALABLE_APP_DIR="$REAL_HOME/.local/share/icons/hicolor/scalable/apps"
+BIN_DIR="$REAL_HOME/.local/bin"
+IPTV_CFG_DIR="$REAL_HOME/.config/iptvnator"
+mkdir -p "$APP_DIR" "$APP_ICON_DIR" "$SCALABLE_APP_DIR" "$BIN_DIR" "$IPTV_CFG_DIR"
 
 cat > "$APP_ICON_DIR/applemusic.svg" << 'EOF'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="am" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#FF5E7E"/><stop offset="100%" stop-color="#FF2D55"/></linearGradient></defs><rect width="512" height="512" rx="115" fill="url(#am)"/><path fill="#FFF" d="M368 122c0-10.5-9.2-18.3-19.6-16.3l-152 29c-8.3 1.6-14.4 8.9-14.4 17.4v185.3c-10.2-6.8-23.3-10.4-37.3-9.1-27.1 2.5-48.7 23.6-50.5 50.1-2.1 31.2 22.8 56.6 53.8 56.6 29.8 0 54-23.7 54-53.5V212l134-25.6v118c-10.2-6.8-23.3-10.4-37.3-9.1-27.1 2.5-48.7 23.6-50.5 50.1-2.1 31.2 22.8 56.6 53.8 56.6 29.8 0 54-23.7 54-53.5V122z"/></svg>
+EOF
+
+cat > "$APP_ICON_DIR/appletv.svg" << 'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="atv" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#2C2C2E"/><stop offset="100%" stop-color="#000000"/></linearGradient></defs><rect width="512" height="512" rx="115" fill="url(#atv)"/><path fill="#FFF" d="M168.5 190c-12 21-29 20-29 20s-2-15 9-29c10-13 26-14 26-14s3 11-6 23zm-6.5 29c14 0 20 9 30 9s18-9 31-9c12 0 25 7 32 18-28 16-23 53 5 64-7 17-16 33-28 45-11 11-18 11-28 4-11-6-21-6-32 0-10 6-18 6-28-4-16-16-29-46-29-73 0-32 21-54 47-54zm95-14h28v26h23v21h-23v55c0 11 5 16 15 16 4 0 8-1 8-1v21s-6 2-15 2c-22 0-36-12-36-35v-58h-16v-21h16v-26zm62 26h29l23 82h1l23-82h28l-37 110h-30l-37-110z"/></svg>
 EOF
 
 cat > "$APP_ICON_DIR/office.svg" << 'EOF'
@@ -579,245 +813,191 @@ cat > "$APP_ICON_DIR/localsend.svg" << 'EOF'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="115" fill="#008080"/><circle cx="256" cy="256" r="150" fill="none" stroke="#FFF" stroke-width="28"/><circle cx="256" cy="256" r="85" fill="none" stroke="#FFF" stroke-width="28"/><circle cx="256" cy="256" r="32" fill="#FFF"/></svg>
 EOF
 
-cp "$APP_ICON_DIR"/*.svg "$APP_ICON_SCALABLE/" 2>/dev/null || true
-sudo cp "$APP_ICON_DIR/office.svg" /usr/share/pixmaps/office.svg 2>/dev/null || true
-sudo cp "$APP_ICON_DIR/office.svg" /usr/share/pixmaps/org.onlyoffice.desktopeditors.svg 2>/dev/null || true
+cp "$APP_ICON_DIR"/*.svg "$SCALABLE_APP_DIR/" 2>/dev/null || true
 
-# LocalSend (descarga dinámica desde API de GitHub)
-if [ -f "$REAL_HOME/.local/bin/localsend" ] && [ "$(stat -c%s "$REAL_HOME/.local/bin/localsend" 2>/dev/null || echo 0)" -lt 10000000 ]; then
-    rm -f "$REAL_HOME/.local/bin/localsend"
-fi
-if [ ! -s "$REAL_HOME/.local/bin/localsend" ]; then
-    LS_APPIMAGE_URL=$(curl -fsSL https://api.github.com/repos/localsend/localsend/releases/latest 2>/dev/null | grep -iE "browser_download_url.*linux-x86[_-]64\.AppImage" | cut -d '"' -f 4 | head -n 1)
-    if [ -n "$LS_APPIMAGE_URL" ]; then
-        curl -fsSL "$LS_APPIMAGE_URL" -o "$REAL_HOME/.local/bin/localsend" || true
-        if [ -f "$REAL_HOME/.local/bin/localsend" ] && [ "$(stat -c%s "$REAL_HOME/.local/bin/localsend" 2>/dev/null || echo 0)" -gt 10000000 ]; then
-            chmod +x "$REAL_HOME/.local/bin/localsend"
-        else
-            rm -f "$REAL_HOME/.local/bin/localsend"
-        fi
-    fi
+# LocalSend
+if [ ! -s "$BIN_DIR/localsend" ]; then
+    curl -sL "https://github.com/localsend/localsend/releases/download/v1.15.4/LocalSend-1.15.4-linux-x86_64.AppImage" -o "$BIN_DIR/localsend" || true
+    chmod +x "$BIN_DIR/localsend" 2>/dev/null || true
 fi
 if command -v ufw &>/dev/null; then
     sudo ufw allow 53317/tcp >/dev/null 2>&1 || true
     sudo ufw allow 53317/udp >/dev/null 2>&1 || true
 fi
 
-# Instalación garantizada de Apple TV (IPTVnator) vía paquete .deb desde la API de GitHub
-echo -e "${BLUE}    ⬇️  Descargando e instalando Apple TV (IPTVnator)...${NC}"
-rm -f "$REAL_HOME/.local/bin/iptvnator" "$REAL_HOME/.local/share/applications/appletv.desktop"
-sudo rm -f /usr/share/applications/appletv.desktop
-repair_dpkg_state
-
-IPTV_DEB_URL=$(curl -fsSL https://api.github.com/repos/4gray/iptvnator/releases/latest 2>/dev/null | grep -i "browser_download_url.*amd64\.deb" | cut -d '"' -f 4 | head -n 1)
-if [ -n "$IPTV_DEB_URL" ]; then
-    curl -fsSL "$IPTV_DEB_URL" -o /tmp/iptvnator.deb || true
-    if [ -s /tmp/iptvnator.deb ] && dpkg-deb -I /tmp/iptvnator.deb >/dev/null 2>&1; then
+# Apple TV (IPTVnator: .deb prioritario o AppImage fallback, siempre con --no-sandbox --ozone-platform=x11)
+if [ ! -x "/usr/bin/iptvnator" ] && [ ! -x "$BIN_DIR/iptvnator" ]; then
+    if curl -sL "https://github.com/4gray/iptvnator/releases/download/v0.16.0/iptvnator_0.16.0_amd64.deb" -o "/tmp/iptvnator.deb" && [ -s "/tmp/iptvnator.deb" ]; then
         wait_for_apt
-        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq /tmp/iptvnator.deb >/dev/null 2>&1 || repair_dpkg_state
+        sudo dpkg -i /tmp/iptvnator.deb >/dev/null 2>&1 || sudo apt-get install -f -y -qq >/dev/null 2>&1 || true
+        rm -f /tmp/iptvnator.deb
     fi
-    rm -f /tmp/iptvnator.deb
 fi
 
-# Icono oficial Apple TV PNG (Wikimedia con User-Agent validado + respaldo SVG local)
-rm -f "$APP_ICON_DIR/appletv.svg" "$APP_ICON_SCALABLE/appletv.svg" "$APP_ICON_DIR/appletv.png"
-curl -fsSL -A "$WIKI_UA" "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ad/AppleTVLogo.svg/960px-AppleTVLogo.svg.png" -o "$APP_ICON_DIR/appletv.png" || true
-if [ -s "$APP_ICON_DIR/appletv.png" ] && file "$APP_ICON_DIR/appletv.png" 2>/dev/null | grep -qi "PNG"; then
-    sudo cp "$APP_ICON_DIR/appletv.png" /usr/share/pixmaps/appletv.png 2>/dev/null || true
-    sudo cp "$APP_ICON_DIR/appletv.png" /usr/share/pixmaps/iptvnator.png 2>/dev/null || true
-    APPLETV_ICON="/usr/share/pixmaps/appletv.png"
+if [ -x "/usr/bin/iptvnator" ]; then
+    IPTV_BIN="/usr/bin/iptvnator"
+elif [ -x "$BIN_DIR/iptvnator" ]; then
+    IPTV_BIN="$BIN_DIR/iptvnator"
 else
-    rm -f "$APP_ICON_DIR/appletv.png"
-    cat > "$APP_ICON_DIR/appletv.svg" << 'EOF'
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="atv" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#2C2C2E"/><stop offset="100%" stop-color="#000000"/></linearGradient></defs><rect width="512" height="512" rx="115" fill="url(#atv)"/><path fill="#FFF" d="M168.5 190c-12 21-29 20-29 20s-2-15 9-29c10-13 26-14 26-14s3 11-6 23zm-6.5 29c14 0 20 9 30 9s18-9 31-9c12 0 25 7 32 18-28 16-23 53 5 64-7 17-16 33-28 45-11 11-18 11-28 4-11-6-21-6-32 0-10 6-18 6-28-4-16-16-29-46-29-73 0-32 21-54 47-54zm95-14h28v26h23v21h-23v55c0 11 5 16 15 16 4 0 8-1 8-1v21s-6 2-15 2c-22 0-36-12-36-35v-58h-16v-21h16v-26zm62 26h29l23 82h1l23-82h28l-37 110h-30l-37-110z"/></svg>
-EOF
-    sudo cp "$APP_ICON_DIR/appletv.svg" /usr/share/pixmaps/appletv.svg 2>/dev/null || true
-    sudo cp "$APP_ICON_DIR/appletv.svg" /usr/share/pixmaps/iptvnator.svg 2>/dev/null || true
-    APPLETV_ICON="/usr/share/pixmaps/appletv.svg"
+    curl -sL "https://github.com/4gray/iptvnator/releases/download/v0.16.0/iptvnator-0.16.0-linux-x86_64.AppImage" -o "$BIN_DIR/iptvnator" || \
+    curl -sL "https://github.com/4gray/iptvnator/releases/download/v0.14.0/iptvnator-0.14.0-linux-x86_64.AppImage" -o "$BIN_DIR/iptvnator" || true
+    chmod +x "$BIN_DIR/iptvnator" 2>/dev/null || true
+    IPTV_BIN="$BIN_DIR/iptvnator"
 fi
+IPTV_EXEC="$IPTV_BIN --no-sandbox --ozone-platform=x11 %U"
 
-mkdir -p "$REAL_HOME/.config/iptvnator"
-cat > "$REAL_HOME/.config/iptvnator/store.json" << 'EOF'
+# Crear store.json solo si no existe (protege tus listas actuales)
+if [ ! -s "$IPTV_CFG_DIR/store.json" ]; then
+    cat > "$IPTV_CFG_DIR/store.json" << 'EOF'
 {"playlists": [{"id": "spa", "name": "📺 Canales en Español", "url": "https://iptv-org.github.io/iptv/languages/spa.m3u", "autoRefresh": true}], "settings": {"player": "html5", "theme": "dark"}}
 EOF
-
-sudo tee /usr/share/applications/iptvnator.desktop > /dev/null << EOF
-[Desktop Entry]
-Name=Apple TV
-GenericName=Apple TV
-Exec=/usr/bin/iptvnator --ozone-platform=x11 --no-sandbox %U
-Icon=$APPLETV_ICON
-Terminal=false
-Type=Application
-Categories=AudioVideo;Video;Player;
-StartupNotify=true
-StartupWMClass=iptvnator
-EOF
-
-cp /usr/share/applications/iptvnator.desktop "$REAL_HOME/.local/share/applications/iptvnator.desktop"
-
-# Apple Music (Zuno) con descarga dinámica desde API de GitHub
-if [ -f "$REAL_HOME/.local/bin/zuno" ] && [ "$(stat -c%s "$REAL_HOME/.local/bin/zuno" 2>/dev/null || echo 0)" -lt 10000000 ]; then
-    rm -f "$REAL_HOME/.local/bin/zuno"
-fi
-if [ ! -s "$REAL_HOME/.local/bin/zuno" ]; then
-    ZUNO_URL=$(curl -fsSL https://api.github.com/repos/noFAYZ/zuno/releases/latest 2>/dev/null | grep -i "browser_download_url.*amd64\.AppImage" | cut -d '"' -f 4 | head -n 1)
-    ZUNO_URL="${ZUNO_URL:-https://github.com/noFAYZ/zuno/releases/download/v1.4.0/Zuno_1.4.0_amd64.AppImage}"
-    curl -fsSL "$ZUNO_URL" -o "$REAL_HOME/.local/bin/zuno" || true
-    if [ -f "$REAL_HOME/.local/bin/zuno" ] && [ "$(stat -c%s "$REAL_HOME/.local/bin/zuno" 2>/dev/null || echo 0)" -gt 10000000 ]; then
-        chmod +x "$REAL_HOME/.local/bin/zuno"
-    else
-        rm -f "$REAL_HOME/.local/bin/zuno"
-    fi
 fi
 
-# Transformar ONLYOFFICE en Office parcheando el lanzador oficial de Flatpak (sin duplicados)
+# Apple Music (Zuno)
+if [ ! -s "$BIN_DIR/zuno" ]; then
+    curl -sL "https://github.com/noFAYZ/zuno/releases/download/v1.4.0/Zuno_1.4.0_amd64.AppImage" -o "$BIN_DIR/zuno" || true
+    chmod +x "$BIN_DIR/zuno" 2>/dev/null || true
+fi
+
+# Office (ONLYOFFICE)
 if command -v flatpak &>/dev/null; then
     sudo flatpak install -y --noninteractive flathub org.onlyoffice.desktopeditors >/dev/null 2>&1 || true
-
-    FLATPAK_OFFICE_SRC="/var/lib/flatpak/exports/share/applications/org.onlyoffice.desktopeditors.desktop"
-    [ ! -f "$FLATPAK_OFFICE_SRC" ] && FLATPAK_OFFICE_SRC="$REAL_HOME/.local/share/flatpak/exports/share/applications/org.onlyoffice.desktopeditors.desktop"
-
-    if [ -f "$FLATPAK_OFFICE_SRC" ]; then
-        cp "$FLATPAK_OFFICE_SRC" "$REAL_HOME/.local/share/applications/org.onlyoffice.desktopeditors.desktop"
-        sed -i 's/^Name=.*/Name=Office/g' "$REAL_HOME/.local/share/applications/org.onlyoffice.desktopeditors.desktop"
-        sed -i 's/^GenericName=.*/GenericName=Office/g' "$REAL_HOME/.local/share/applications/org.onlyoffice.desktopeditors.desktop"
-        sed -i 's|^Icon=.*|Icon=/usr/share/pixmaps/office.svg|g' "$REAL_HOME/.local/share/applications/org.onlyoffice.desktopeditors.desktop"
-    else
-        cat > "$REAL_HOME/.local/share/applications/org.onlyoffice.desktopeditors.desktop" << EOF
-[Desktop Entry]
-Name=Office
-GenericName=Office
-Exec=flatpak run org.onlyoffice.desktopeditors %U
-Icon=/usr/share/pixmaps/office.svg
-Terminal=false
-Type=Application
-Categories=Office;
-StartupWMClass=DesktopEditors
-EOF
-    fi
-    rm -f "$REAL_HOME/.local/share/applications/office.desktop"
 fi
 
-cat > "$REAL_HOME/.local/share/applications/localsend.desktop" << EOF
+cat > "$APP_DIR/localsend.desktop" << EOF
 [Desktop Entry]
 Name=LocalSend (AirDrop)
-Exec=$REAL_HOME/.local/bin/localsend --no-sandbox %U
+GenericName=Transferencia de Archivos
+Comment=Comparte archivos en red local al estilo AirDrop
+Exec=$BIN_DIR/localsend --no-sandbox %U
 Icon=$APP_ICON_DIR/localsend.svg
 Terminal=false
 Type=Application
 Categories=Network;FileTransfer;
-StartupWMClass=localsend_app
+StartupNotify=true
 EOF
 
-cat > "$REAL_HOME/.local/share/applications/applemusic.desktop" << EOF
+cat > "$APP_DIR/appletv.desktop" << EOF
+[Desktop Entry]
+Name=Apple TV
+GenericName=Reproductor de Video
+Comment=Apple TV powered by IPTVnator
+Exec=$IPTV_EXEC
+Icon=$APP_ICON_DIR/appletv.svg
+StartupWMClass=iptvnator
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;Player;
+MimeType=video/*;
+StartupNotify=true
+EOF
+
+if [ -f "/usr/share/applications/iptvnator.desktop" ]; then
+    cp "/usr/share/applications/iptvnator.desktop" "$APP_DIR/iptvnator.desktop"
+    grep -q "^NoDisplay=" "$APP_DIR/iptvnator.desktop" \
+        && sed -i 's/^NoDisplay=.*/NoDisplay=true/' "$APP_DIR/iptvnator.desktop" \
+        || echo "NoDisplay=true" >> "$APP_DIR/iptvnator.desktop"
+fi
+
+cat > "$APP_DIR/applemusic.desktop" << EOF
 [Desktop Entry]
 Name=Apple Music
-Exec=env WEBKIT_DISABLE_DMABUF_RENDERER=1 $REAL_HOME/.local/bin/zuno --no-sandbox %U
+GenericName=Reproductor de Música
+Comment=Apple Music powered by Zuno
+Exec=env WEBKIT_DISABLE_DMABUF_RENDERER=1 $BIN_DIR/zuno --no-sandbox %U
 Icon=$APP_ICON_DIR/applemusic.svg
 Terminal=false
 Type=Application
-Categories=Audio;Music;Player;
-StartupWMClass=zuno
+Categories=Audio;Music;Player;AudioVideo;
+MimeType=audio/*;
+StartupNotify=true
 EOF
 
-cat > "$REAL_HOME/.local/share/applications/safari.desktop" << EOF
+cat > "$APP_DIR/office.desktop" << EOF
+[Desktop Entry]
+Name=Office
+GenericName=Suite de Oficina
+Comment=ONLYOFFICE Desktop Editors
+Exec=flatpak run org.onlyoffice.desktopeditors %U
+Icon=$APP_ICON_DIR/office.svg
+Terminal=false
+Type=Application
+Categories=Office;
+MimeType=application/vnd.openxmlformats-officedocument.*;
+StartupNotify=true
+EOF
+
+cat > "$APP_DIR/safari.desktop" << EOF
 [Desktop Entry]
 Name=Safari
+GenericName=Navegador Web
+Comment=Firefox personalizado como Safari
 Exec=firefox %u
 Icon=$APP_ICON_DIR/safari.svg
 Terminal=false
 Type=Application
 Categories=Network;WebBrowser;
-StartupWMClass=firefox
+StartupNotify=true
 EOF
 
 if [ -f "/usr/share/applications/org.gnome.Nautilus.desktop" ]; then
-    cp "/usr/share/applications/org.gnome.Nautilus.desktop" "$REAL_HOME/.local/share/applications/org.gnome.Nautilus.desktop"
-    sed -i 's/^Name=.*/Name=Finder/g' "$REAL_HOME/.local/share/applications/org.gnome.Nautilus.desktop"
+    cp "/usr/share/applications/org.gnome.Nautilus.desktop" "$APP_DIR/org.gnome.Nautilus.desktop"
+    sed -i 's/^Name=.*/Name=Finder/g' "$APP_DIR/org.gnome.Nautilus.desktop"
 fi
 
-chmod +x "$REAL_HOME/.local/share/applications/"*.desktop 2>/dev/null || true
-sudo update-desktop-database /usr/share/applications 2>/dev/null || true
-run_as_user update-desktop-database "$REAL_HOME/.local/share/applications" 2>/dev/null || true
-echo -e "${GREEN}   ✓ Aplicaciones instaladas y transformadas${NC}"
+sudo chown -R "$REAL_USER:$REAL_GID" "$IPTV_CFG_DIR" "$APP_DIR" "$APP_ICON_DIR" "$SCALABLE_APP_DIR" "$BIN_DIR" 2>/dev/null || true
+chmod +x "$APP_DIR/"*.desktop 2>/dev/null || true
+run_as_user update-desktop-database "$APP_DIR" 2>/dev/null || true
+
+run_as_user gsettings set org.gnome.shell favorite-apps "['org.gnome.Nautilus.desktop', 'safari.desktop', 'applemusic.desktop', 'appletv.desktop', 'office.desktop', 'localsend.desktop', 'org.gnome.Terminal.desktop']"
+
+echo -e "${GREEN}   ✓ Aplicaciones (con MimeType, iconos escalables y Apple TV X11) listas en el Dock${NC}"
 
 # =============================================================================
-# PASO 8: WALLPAPERS DINÁMICOS NATIVOS GNOME (XML) SIN BLOQUEO PERMANENTE
+# PASO 8: FONDOS DINÁMICOS POR HORAS + NTP + NIGHT SHIFT (LUZ NOCTURNA)
 # =============================================================================
-echo -e "\n${YELLOW}🌅 [8/12] Registrando Wallpaper Dinámico XML en el selector de GNOME...${NC}"
+echo -e "\n${YELLOW}🌅 [8/12] Instalando Fondos Dinámicos por horas, NTP y Night Shift...${NC}"
 
-BG_DIR="/usr/share/backgrounds/macos-dynamic"
-sudo mkdir -p "$BG_DIR" /usr/share/gnome-background-properties
+sudo timedatectl set-ntp true 2>/dev/null || true
+run_as_user gsettings set org.gnome.settings-daemon.plugins.color night-light-enabled true
+run_as_user gsettings set org.gnome.settings-daemon.plugins.color night-light-schedule-automatic true
 
-sudo curl -sL "https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=1920&q=85" -o "$BG_DIR/mojave-day.jpg" || \
-sudo curl -sL -A "Mozilla/5.0" "https://raw.githubusercontent.com/linuxdotexe/nordic-wallpapers/master/wallpapers/ign_macos.png" -o "$BG_DIR/mojave-day.jpg" || true
-
-sudo curl -sL "https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=1920&q=85" -o "$BG_DIR/mojave-night.jpg" || \
-sudo curl -sL -A "Mozilla/5.0" "https://raw.githubusercontent.com/aynp/dracula-wallpapers/main/os/macos-big-sur-night.jpg" -o "$BG_DIR/mojave-night.jpg" || true
-
-sudo bash -c "cat > $BG_DIR/mojave-timed.xml" << 'EOF'
-<background>
-  <starttime>
-    <year>2026</year>
-    <month>01</month>
-    <day>01</day>
-    <hour>06</hour>
-    <minute>00</minute>
-    <second>00</second>
-  </starttime>
-  <static>
-    <duration>41400.0</duration>
-    <file>/usr/share/backgrounds/macos-dynamic/mojave-day.jpg</file>
-  </static>
-  <transition type="overlay">
-    <duration>1800.0</duration>
-    <from>/usr/share/backgrounds/macos-dynamic/mojave-day.jpg</from>
-    <to>/usr/share/backgrounds/macos-dynamic/mojave-night.jpg</to>
-  </transition>
-  <static>
-    <duration>41400.0</duration>
-    <file>/usr/share/backgrounds/macos-dynamic/mojave-night.jpg</file>
-  </static>
-  <transition type="overlay">
-    <duration>1800.0</duration>
-    <from>/usr/share/backgrounds/macos-dynamic/mojave-night.jpg</from>
-    <to>/usr/share/backgrounds/macos-dynamic/mojave-day.jpg</to>
-  </transition>
-</background>
-EOF
-
-sudo bash -c "cat > /usr/share/gnome-background-properties/macos-dynamic.xml" << 'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE wallpapers SYSTEM "gnome-wp-list.dtd">
-<wallpapers>
-  <wallpaper deleted="false">
-    <name>macOS Tahoe Dynamic</name>
-    <filename>/usr/share/backgrounds/macos-dynamic/mojave-timed.xml</filename>
-    <options>zoom</options>
-    <pcolor>#000000</pcolor>
-    <scolor>#000000</scolor>
-  </wallpaper>
-</wallpapers>
-EOF
-
-sudo chmod 644 "$BG_DIR"/* /usr/share/gnome-background-properties/macos-dynamic.xml 2>/dev/null || true
-
-run_as_user systemctl --user stop macos-day-night.timer macos-day-night.service 2>/dev/null || true
-run_as_user systemctl --user disable macos-day-night.timer macos-day-night.service 2>/dev/null || true
-rm -f "$REAL_HOME/.config/systemd/user/macos-day-night."* "$REAL_HOME/.local/bin/macos-day-night-gnome" 2>/dev/null || true
+run_as_user systemctl --user disable --now macos-day-night.timer 2>/dev/null || true
+rm -f "$REAL_HOME/.config/systemd/user/macos-day-night.timer" \
+      "$REAL_HOME/.config/systemd/user/macos-day-night.service" \
+      "$REAL_HOME/.local/bin/macos-day-night-gnome" 2>/dev/null || true
 run_as_user systemctl --user daemon-reload 2>/dev/null || true
 
-run_as_user gsettings set org.gnome.desktop.background picture-uri "file://$BG_DIR/mojave-timed.xml"
-run_as_user gsettings set org.gnome.desktop.background picture-uri-dark "file://$BG_DIR/mojave-timed.xml"
-run_as_user gsettings set org.gnome.desktop.background picture-options 'zoom'
+sudo mkdir -p /usr/share/backgrounds/Dynamic_Wallpapers /usr/share/gnome-background-properties
 
-echo -e "${GREEN}   ✓ Fondo dinámico registrado en GNOME (los usuarios ahora pueden cambiarlo libremente)${NC}"
+rm -rf /tmp/Linux_Dynamic_Wallpapers
+echo -e "${BLUE}   ⬇️  Descargando Linux_Dynamic_Wallpapers (puede tardar un poco por la calidad HD)...${NC}"
+if git clone --depth=1 https://github.com/saint-13/Linux_Dynamic_Wallpapers.git /tmp/Linux_Dynamic_Wallpapers 2>/dev/null; then
+    if [ -d "/tmp/Linux_Dynamic_Wallpapers/Dynamic_Wallpapers" ]; then
+        sudo cp -r /tmp/Linux_Dynamic_Wallpapers/Dynamic_Wallpapers/* /usr/share/backgrounds/Dynamic_Wallpapers/ 2>/dev/null || true
+    fi
+    if [ -d "/tmp/Linux_Dynamic_Wallpapers/xml" ]; then
+        sudo cp -r /tmp/Linux_Dynamic_Wallpapers/xml/* /usr/share/gnome-background-properties/ 2>/dev/null || true
+    fi
+    sudo chmod -R a+rX /usr/share/backgrounds/Dynamic_Wallpapers /usr/share/gnome-background-properties 2>/dev/null || true
+    rm -rf /tmp/Linux_Dynamic_Wallpapers
+fi
+
+DEFAULT_DYN_XML=$(find /usr/share/backgrounds/Dynamic_Wallpapers -type f -iname "*.xml" \( -iname "*Mojave*" -o -iname "*Catalina*" -o -iname "*Big*" \) | head -n 1)
+[ -z "$DEFAULT_DYN_XML" ] && DEFAULT_DYN_XML=$(find /usr/share/backgrounds/Dynamic_Wallpapers -type f -iname "*.xml" | head -n 1)
+
+if [ -n "$DEFAULT_DYN_XML" ]; then
+    run_as_user gsettings set org.gnome.desktop.background picture-uri "file://$DEFAULT_DYN_XML"
+    run_as_user gsettings set org.gnome.desktop.background picture-uri-dark "file://$DEFAULT_DYN_XML"
+    run_as_user gsettings set org.gnome.desktop.background picture-options 'zoom'
+fi
+
+echo -e "${GREEN}   ✓ Fondos Dinámicos por horas, NTP y Night Shift activados${NC}"
 
 # =============================================================================
-# PASO 9: ROFI SPOTLIGHT, ACERCA DE ESTE MAC Y HOSTNAME
+# PASO 9: ROFI SPOTLIGHT, ACERCA DE ESTE MAC, CUSTOMIZE-MACTAHOE Y HOSTNAME
 # =============================================================================
-echo -e "\n${YELLOW}💻 [9/12] Configurando Rofi Spotlight, 'Acerca de este Mac' y Hostname...${NC}"
+echo -e "\n${YELLOW}💻 [9/12] Configurando Rofi Spotlight, 'Acerca de este Mac', CLI customize-mactahoe y Hostname...${NC}"
 
 cat > "$REAL_HOME/.config/rofi/config.rasi" << 'EOF'
 configuration {
@@ -902,32 +1082,77 @@ EOF
 chmod +x "$REAL_HOME/.local/bin/about-this-mac"
 sudo ln -sf "$REAL_HOME/.local/bin/about-this-mac" /usr/local/bin/about-this-mac 2>/dev/null || true
 
-NEW_HOSTNAME="MacBook-Pro"
-sudo hostnamectl set-hostname "$NEW_HOSTNAME" 2>/dev/null || true
-echo "$NEW_HOSTNAME" | sudo tee /etc/hostname > /dev/null 2>/dev/null || true
-sudo sed -i "s/127\.0\.1\.1.*/127.0.1.1\t$NEW_HOSTNAME/g" /etc/hosts 2>/dev/null || true
+# Utilidad CLI rápida para alternar modo claro/oscuro y color de acento
+cat > "$REAL_HOME/.local/bin/customize-mactahoe" << EOF
+#!/usr/bin/env bash
+case "\${1:-}" in
+    dark)
+        gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
+        gsettings set org.gnome.desktop.interface gtk-theme "$GTK_THEME_DARK"
+        gsettings set org.gnome.shell.extensions.user-theme name "$GTK_THEME_DARK"
+        echo "✓ Modo oscuro ($GTK_THEME_DARK) aplicado."
+        ;;
+    light)
+        gsettings set org.gnome.desktop.interface color-scheme 'prefer-light'
+        gsettings set org.gnome.desktop.interface gtk-theme "$GTK_THEME_LIGHT"
+        gsettings set org.gnome.shell.extensions.user-theme name "$GTK_THEME_LIGHT"
+        echo "✓ Modo claro ($GTK_THEME_LIGHT) aplicado."
+        ;;
+    accent)
+        COLOR="\${2:-blue}"
+        gsettings set org.gnome.desktop.interface accent-color "\$COLOR" 2>/dev/null || true
+        echo "✓ Color de acento cambiado a: \$COLOR"
+        ;;
+    *)
+        echo "Uso: customize-mactahoe [dark | light | accent <blue|teal|green|yellow|orange|red|pink|purple|slate>]"
+        ;;
+esac
+EOF
+chmod +x "$REAL_HOME/.local/bin/customize-mactahoe"
+sudo ln -sf "$REAL_HOME/.local/bin/customize-mactahoe" /usr/local/bin/customize-mactahoe 2>/dev/null || true
 
-echo -e "${GREEN}   ✓ Spotlight, Acerca de este Mac y Hostname ($NEW_HOSTNAME) configurados${NC}"
+CURRENT_HOST=$(hostname)
+case "$CURRENT_HOST" in
+    *mint*|*ubuntu*|*debian*|*zorin*)
+        NEW_HOSTNAME="MacBook-Pro"
+        sudo hostnamectl set-hostname "$NEW_HOSTNAME" 2>/dev/null || true
+        echo "$NEW_HOSTNAME" | sudo tee /etc/hostname > /dev/null 2>/dev/null || true
+        sudo sed -i "s/127\.0\.1\.1.*/127.0.1.1\t$NEW_HOSTNAME/g" /etc/hosts 2>/dev/null || true
+        ;;
+esac
+
+echo -e "${GREEN}   ✓ Spotlight, Acerca de este Mac, customize-mactahoe y Hostname ($(hostname)) listos${NC}"
 
 # =============================================================================
-# PASO 10: TEMA DE TERMINAL macOS (COLORES + RESALTE AZUL), SCROLL Y FUSUMA
+# PASO 10: TERMINAL macOS (72% OPACIDAD), FILDEM, SCROLL, SIDEBAR Y FUSUMA
 # =============================================================================
-echo -e "\n${YELLOW}💻 [10/12] Configurando Tema de Terminal macOS, Scroll Natural y Sidebar Finder...${NC}"
+echo -e "\n${YELLOW}💻 [10/12] Configurando Terminal macOS (72% opacidad), Fildem, Scroll, Sidebar y Fusuma...${NC}"
+
+# Autoarranque del cliente de Menú Global (Fildem)
+FILDEM_BIN="$REAL_HOME/.local/bin/fildem"
+[ -x "$FILDEM_BIN" ] || FILDEM_BIN="fildem"
+cat > "$REAL_HOME/.config/autostart/fildem.desktop" << EOF
+[Desktop Entry]
+Type=Application
+Name=Fildem Global Menu Daemon
+Exec=$FILDEM_BIN
+X-GNOME-Autostart-enabled=true
+NoDisplay=true
+EOF
 
 run_as_user gsettings set org.gnome.desktop.peripherals.touchpad natural-scroll true
 run_as_user gsettings set org.gnome.desktop.peripherals.touchpad tap-to-click true
 run_as_user gsettings set org.gnome.desktop.peripherals.mouse natural-scroll true
 
-TERM_DEFAULT=$(run_as_user gsettings get org.gnome.Terminal.ProfilesList default | tr -d "'")
-TERM_LIST=$(run_as_user gsettings get org.gnome.Terminal.ProfilesList list | tr -d "[]' ")
-ALL_PROFILES=$(echo "$TERM_DEFAULT,$TERM_LIST" | tr ',' '\n' | sort -u | grep -v '^$' || true)
-
-for prof in $ALL_PROFILES; do
-    TPATH="org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:$prof/"
+TERM_PROFILE=$(run_as_user gsettings get org.gnome.Terminal.ProfilesList default | tr -d "'")
+if [ -n "$TERM_PROFILE" ]; then
+    TPATH="org.gnome.Terminal.Legacy.Profile:/org/gnome/terminal/legacy/profiles:/:$TERM_PROFILE/"
     run_as_user gsettings set "$TPATH" visible-name 'macOS Tahoe'
     run_as_user gsettings set "$TPATH" use-theme-colors false
     run_as_user gsettings set "$TPATH" background-color '#1E1E1E'
     run_as_user gsettings set "$TPATH" foreground-color '#E6E6E6'
+    run_as_user gsettings set "$TPATH" use-transparent-background true
+    run_as_user gsettings set "$TPATH" background-transparency-percent 28
     run_as_user gsettings set "$TPATH" bold-color-same-as-fg false
     run_as_user gsettings set "$TPATH" bold-color '#FFFFFF'
     run_as_user gsettings set "$TPATH" cursor-colors-set true
@@ -939,8 +1164,9 @@ for prof in $ALL_PROFILES; do
     run_as_user gsettings set "$TPATH" use-system-font false
     run_as_user gsettings set "$TPATH" font 'SF Mono Regular 11'
     run_as_user gsettings set "$TPATH" cursor-shape 'ibeam'
+    run_as_user gsettings set "$TPATH" cursor-blink-mode 'off'
     run_as_user gsettings set "$TPATH" palette "['#1e1e1e', '#ff453a', '#32d74b', '#ffd60a', '#0a84ff', '#bf5af2', '#5ac8fa', '#e6e6e6', '#636366', '#ff6961', '#30db5b', '#ffd426', '#409cff', '#da8fff', '#70d7ff', '#ffffff']"
-done
+fi
 
 run_as_user gsettings set org.gnome.Console use-system-font false
 run_as_user gsettings set org.gnome.Console custom-font 'SF Mono Regular 11'
@@ -959,6 +1185,10 @@ file://$REAL_HOME/Videos Movies
 EOF
 
 sudo usermod -aG input "$REAL_USER" 2>/dev/null || true
+if command -v gem >/dev/null 2>&1 && ! command -v fusuma >/dev/null 2>&1; then
+    sudo gem install fusuma --no-document >/dev/null 2>&1 || true
+fi
+
 cat > "$REAL_HOME/.config/fusuma/config.yml" << 'EOF'
 swipe:
   3:
@@ -970,26 +1200,30 @@ swipe:
       command: 'xdotool key Super_L'
     down:
       command: 'xdotool key super+d'
+  4:
+    left:
+      command: 'xdotool key ctrl+alt+Right'
+    right:
+      command: 'xdotool key ctrl+alt+Left'
 EOF
 
-cat > "$REAL_HOME/.config/autostart/fusuma-gestures.desktop" << 'EOF'
+cat > "$REAL_HOME/.config/autostart/fusuma.desktop" << 'EOF'
 [Desktop Entry]
 Type=Application
-Name=Fusuma Touchpad Gestures
-Exec=sh -c "[ \"$XDG_SESSION_TYPE\" = \"x11\" ] && command -v fusuma >/dev/null && fusuma -d"
+Name=Fusuma Multitouch Gestures
+Exec=fusuma -d
 X-GNOME-Autostart-enabled=true
 EOF
 
-echo -e "${GREEN}   ✓ Tema de Terminal macOS (con resalte azul), Scroll Natural y Sidebar listos${NC}"
+echo -e "${GREEN}   ✓ Terminal macOS (72% opacidad, cursor fijo), Fildem, Scroll y Fusuma listos${NC}"
 
 # =============================================================================
-# PASO 11: 50+ ATAJOS DE TECLADO ESTILO macOS EN GNOME
+# PASO 11: SCRIPTS DE VENTANAS Y ATAJOS COMPLETOS ESTILO macOS EN GNOME
 # =============================================================================
-echo -e "\n${YELLOW}⌨️  [11/12] Configurando atajos de teclado estilo macOS en GNOME...${NC}"
+echo -e "\n${YELLOW}⌨️  [11/12] Configurando scripts de ventanas y atajos macOS en GNOME...${NC}"
 
 cat > "$REAL_HOME/.local/bin/macos-center-window" << 'EOF'
 #!/usr/bin/env bash
-[ "$XDG_SESSION_TYPE" = "wayland" ] && exit 0
 WIN_ID=$(xdotool getactivewindow 2>/dev/null)
 [ -z "$WIN_ID" ] && exit 0
 eval "$(xdotool getwindowgeometry --shell "$WIN_ID")"
@@ -1001,23 +1235,30 @@ wmctrl -i -r "$WIN_ID" -b remove,maximized_vert,maximized_horz
 xdotool windowmove "$WIN_ID" "$NEW_X" "$NEW_Y"
 EOF
 
+cat > "$REAL_HOME/.local/bin/macos-quit-app" << 'EOF'
+#!/usr/bin/env bash
+WIN_ID=$(xdotool getactivewindow 2>/dev/null)
+[ -z "$WIN_ID" ] && exit 0
+WIN_PID=$(xdotool getwindowpid "$WIN_ID" 2>/dev/null)
+wmctrl -ic "$WIN_ID"
+if [ -n "$WIN_PID" ] && [ "$WIN_PID" -gt 100 ]; then
+    sleep 0.3
+    kill -15 "$WIN_PID" 2>/dev/null || true
+fi
+EOF
+
 cat > "$REAL_HOME/.local/bin/macos-spotlight" << 'EOF'
 #!/usr/bin/env bash
 if command -v rofi >/dev/null 2>&1; then
     rofi -show drun
 else
-    gdbus call --session --dest org.gnome.Shell --object-path /org/gnome/Shell \
-        --method org.gnome.Shell.Eval "Main.overview.toggle();" >/dev/null 2>&1 || true
+    xdotool key Super_L
 fi
 EOF
 chmod +x "$REAL_HOME/.local/bin/macos-"*
 
-# Liberar Super+1..4 y atajos de mosaico nativos para evitar colisiones de keysym en Mutter
 run_as_user gsettings set org.gnome.desktop.wm.preferences num-workspaces 4
 run_as_user gsettings set org.gnome.mutter dynamic-workspaces false
-run_as_user gsettings set org.gnome.mutter.keybindings toggle-tiled-left "[]"
-run_as_user gsettings set org.gnome.mutter.keybindings toggle-tiled-right "[]"
-run_as_user gsettings set org.gnome.shell.extensions.tiling-assistant maximize-window "[]"
 for i in 1 2 3 4; do
     run_as_user gsettings set org.gnome.shell.keybindings "switch-to-application-$i" "[]"
 done
@@ -1027,12 +1268,22 @@ run_as_user gsettings set org.gnome.desktop.wm.keybindings minimize "['<Super>m'
 run_as_user gsettings set org.gnome.desktop.wm.keybindings toggle-maximized "['<Super>Up']"
 run_as_user gsettings set org.gnome.desktop.wm.keybindings unmaximize "['<Super>Down']"
 run_as_user gsettings set org.gnome.desktop.wm.keybindings show-desktop "['<Super>d']"
+run_as_user gsettings set org.gnome.desktop.wm.keybindings switch-applications "['<Super>Tab', '<Alt>Tab']"
+run_as_user gsettings set org.gnome.mutter.keybindings toggle-tiled-left "['<Super>Left']"
+run_as_user gsettings set org.gnome.mutter.keybindings toggle-tiled-right "['<Super>Right']"
 run_as_user gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-1 "['<Super>1']"
 run_as_user gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-2 "['<Super>2']"
 run_as_user gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-3 "['<Super>3']"
 run_as_user gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-4 "['<Super>4']"
+run_as_user gsettings set org.gnome.desktop.wm.keybindings move-to-workspace-1 "['<Super><Shift>1']"
+run_as_user gsettings set org.gnome.desktop.wm.keybindings move-to-workspace-2 "['<Super><Shift>2']"
+run_as_user gsettings set org.gnome.desktop.wm.keybindings move-to-workspace-3 "['<Super><Shift>3']"
+run_as_user gsettings set org.gnome.desktop.wm.keybindings move-to-workspace-4 "['<Super><Shift>4']"
 run_as_user gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-left "['<Primary><Alt>Left']"
 run_as_user gsettings set org.gnome.desktop.wm.keybindings switch-to-workspace-right "['<Primary><Alt>Right']"
+
+run_as_user gsettings set org.gnome.shell.keybindings screenshot "['<Super><Shift>3']"
+run_as_user gsettings set org.gnome.shell.keybindings show-screenshot-ui "['<Super><Shift>4', 'Print']"
 
 run_as_user gsettings set org.gnome.settings-daemon.plugins.media-keys home "['<Super>e']"
 run_as_user gsettings set org.gnome.settings-daemon.plugins.media-keys terminal "['<Primary><Alt>t']"
@@ -1071,22 +1322,37 @@ EOF
 )
 run_as_user gsettings set org.gnome.settings-daemon.plugins.media-keys custom-keybindings "$UPDATED_CUSTOM"
 
-echo -e "${GREEN}   ✓ Atajos de teclado estilo macOS configurados en GNOME${NC}"
+echo -e "${GREEN}   ✓ Atajos completos estilo macOS (capturas, ventanas y espacios) configurados${NC}"
 
 # =============================================================================
 # PASO 12: PERMISOS DEFINITIVOS, CACHÉS Y RECARGA EN VIVO
 # =============================================================================
 echo -e "\n${YELLOW}🔒 [12/12] Restaurando propiedad al usuario y recargando tema en vivo...${NC}"
 
-sudo chown -R "$REAL_USER:$REAL_GID" "$REAL_HOME/.local" "$REAL_HOME/.config" "$REAL_HOME/.cache" "$REAL_HOME/.themes" "$REAL_HOME/.icons" "$WORKDIR" 2>/dev/null || true
+sudo chown -R "$REAL_USER:$REAL_GID" "$REAL_HOME/.local" "$REAL_HOME/.config" "$REAL_HOME/.cache" "$REAL_HOME/.themes" "$REAL_HOME/.icons" "$REAL_HOME/.gtkrc-2.0" "$WORKDIR" 2>/dev/null || true
 chmod -R u+rwX "$REAL_HOME/.config" "$REAL_HOME/.local" 2>/dev/null || true
 
-sudo gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
 sudo gtk-update-icon-cache -f "/usr/share/icons/$ICON_THEME_NAME" 2>/dev/null || true
 sudo gtk-update-icon-cache -f "$REAL_HOME/.local/share/icons/hicolor" 2>/dev/null || true
-for z_dir in /usr/share/icons/Zorin*; do
-    [ -d "$z_dir" ] && sudo gtk-update-icon-cache -f "$z_dir" 2>/dev/null || true
+
+# Reconfirmar barra macOS, Menú Global Fildem, Blur, Dash2Dock Animated y favoritos
+run_as_user gnome-extensions disable ubuntu-dock@ubuntu.com
+run_as_user gnome-extensions disable dash-to-dock@micxgx.gmail.com
+run_as_user gnome-extensions disable app-menu-is-back@fthx
+for ext in \
+    "just-perfection-desktop@just-perfection" \
+    "logomenu@aryan_k" \
+    "window-title-is-back@fthx" \
+    "fildemGMenu@gonza.com" \
+    "spotlight@nin" \
+    "blur-my-shell@aunetx" \
+    "dash2dock-lite@icedman.github.com" \
+    "clipboard-indicator@tudmotu.com"; do
+    run_as_user gnome-extensions enable "$ext"
 done
+[ -n "$WIDGET_UUID" ] && run_as_user gnome-extensions enable "$WIDGET_UUID"
+
+run_as_user gsettings set org.gnome.shell favorite-apps "['org.gnome.Nautilus.desktop', 'safari.desktop', 'applemusic.desktop', 'appletv.desktop', 'office.desktop', 'localsend.desktop', 'org.gnome.Terminal.desktop']"
 
 run_as_user gsettings set org.gnome.shell.extensions.user-theme name 'Default'
 sleep 0.4
@@ -1095,11 +1361,9 @@ run_as_user gsettings set org.gnome.shell.extensions.user-theme name "$GTK_THEME
 echo -e "\n${CYAN}╔══════════════════════════════════════════════════════════════════╗${NC}"
 echo -e "${CYAN}║         ✅ INSTALACIÓN GNOME COMPLETADA Y VERIFICADA             ║${NC}"
 echo -e "${CYAN}╚══════════════════════════════════════════════════════════════════╝${NC}"
-echo -e "   • ${GREEN}Botón Superior Izquierdo:${NC} Logo Apple oficial en Activities y Zorin Menu"
-echo -e "   • ${GREEN}Color de Resalte:${NC} Azul macOS (#0A84FF) activo en GNOME, GTK3 y GTK4"
-echo -e "   • ${GREEN}Terminal macOS:${NC} Paleta oscura ANSI, cursor I-Beam y selección en Azul"
-echo -e "   • ${GREEN}Extensiones Activas:${NC} User-Theme, Blur my Shell, Magic Lamp y Dash-to-Dock"
-echo -e "   • ${GREEN}Apps Unificadas:${NC} Apple TV (iptvnator.desktop) y Office (org.onlyoffice.desktopeditors.desktop)"
-echo -e "   • ${GREEN}Fondo Dinámico:${NC} XML registrado sin bloqueo (cambiable libremente en Configuración)"
-echo -e "   • ${GREEN}Tema GTK / Shell / Libadwaita:${NC} $GTK_THEME_DARK"
-echo -e "   • ${YELLOW}Importante:${NC} Cierra sesión y vuelve a iniciar para cargar las extensiones nuevas.\n"
+echo -e "   • ${GREEN}Respaldo previo:${NC} Guardado en $BACKUP_DIR"
+echo -e "   • ${GREEN}Barra Superior macOS:${NC} 28px sin cápsula, Menú Apple, Menú Global, Lupa y reloj"
+echo -e "   • ${GREEN}Efecto Cristal y Dock:${NC} Blur my Shell + Widgets + Dash2Dock (lupa y Launchpad oscuro)"
+echo -e "   • ${GREEN}Terminal y Ventanas:${NC} Terminal 72% opacidad, controles -a alt, bordes 1px y GTK2/3/4"
+echo -e "   • ${GREEN}Utilidad rápida:${NC} Ejecuta 'customize-mactahoe dark|light|accent <color>' cuando quieras"
+echo -e "   👉 ${YELLOW}Cierra sesión y vuelve a entrar${NC} (o reinicia) para activar todas las extensiones.\n"
