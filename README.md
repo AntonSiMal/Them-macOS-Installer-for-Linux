@@ -1,81 +1,76 @@
-
-<div align="center">
+&lt;div align=&quot;center&quot;&gt;
 
 # 🍎 macOS Tahoe Installer for Linux
 
 Transforma tu escritorio Linux en una experiencia macOS auténtica, elegante y funcional.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![GNOME](https://img.shields.io/badge/GNOME-46%20%E2%80%93%2051-orange.svg)](https://www.gnome.org/)
-[![Cinnamon](https://img.shields.io/badge/Cinnamon-5.4%20%2B-green.svg)](https://linuxmint.com/)
-[![XFCE](https://img.shields.io/badge/XFCE-4.18%20%2B-blue.svg)](https://www.xfce.org/)
-[![Bash](https://img.shields.io/badge/Bash-Strict_Mode-black.svg)](https://www.gnu.org/software/bash/)
+[License: MIT](https://www.google.com/search?q=LICENSE)
+[GNOME](https://www.google.com/search?q=https%3A%2F%2Fwww.gnome.org%2F)
+[Cinnamon](https://www.google.com/search?q=https%3A%2F%2Flinuxmint.com%2F)
+[XFCE](https://www.google.com/search?q=https%3A%2F%2Fwww.xfce.org%2F)
+[Bash](https://www.google.com/search?q=https%3A%2F%2Fwww.gnu.org%2Fsoftware%2Fbash%2F)
 
-**Instalación automatizada · Detección del escritorio · Personalización específica para GNOME, Cinnamon y XFCE**
+**Instalación automatizada · Detección de escritorio y sesión (X11/Wayland) · Personalización para GNOME, Cinnamon y XFCE**
 
-[Instalación](#instalacion) · [Compatibilidad](#compatibilidad) · [Características](#caracteristicas) · [Actualización](#actualizacion) · [Desinstalación](#desinstalacion)
+[Instalación](#instalación) · [Opciones CLI](#opciones-de-línea-de-comandos) · [Compatibilidad](#compatibilidad) · [Características](#características) · [Actualización](#actualización) · [Desinstalación](#desinstalación)
 
-</div>
+&lt;/div&gt;
 
 ---
 
 ## 📸 Vista previa
 
-<div align="center">
+&lt;div align=&quot;center&quot;&gt;
 
-<img src="assets/preview.png" alt="Escritorio Linux con apariencia macOS Tahoe" width="100%"/>
+&lt;img src=&quot;assets/preview.png&quot; alt=&quot;Escritorio Linux con apariencia macOS Tahoe&quot; width=&quot;100%&quot;/&gt;
 
-*Transformación visual inspirada en macOS Tahoe: temas, iconos, fuentes, sonidos, fondos de pantalla, paneles y herramientas de productividad.*
+*Transformación visual inspirada en macOS Tahoe: temas GTK y Kvantum, iconos, fuentes, sonidos, fondos dinámicos, paneles y aplicaciones.*
 
-</div>
+&lt;/div&gt;
 
 ---
 
 ## ✨ Características
 
-macOS Tahoe Installer for Linux automatiza la personalización del escritorio Linux mediante instaladores específicos para cada entorno gráfico.
+macOS Tahoe Installer for Linux automatiza la personalización del escritorio Linux mediante instaladores independientes para GNOME, Cinnamon y XFCE.
 
-El instalador principal identifica la distribución y el escritorio, valida la combinación detectada y ejecuta el instalador correspondiente.
+El instalador principal identifica la distribución, el usuario real y el entorno gráfico, valida la combinación detectada y ejecuta el script correspondiente reenviando las banderas CLI.
 
 ### Características principales
 
-- 🛡️ **Gestión de errores:** ejecución en modo estricto de Bash y comprobaciones antes de iniciar la instalación.
-- 📦 **Dependencias:** instalación de herramientas, bibliotecas y aplicaciones necesarias según el instalador.
-- 🔤 **Fuentes:** SF Pro, SF Compact, SF Mono y New York, obtenidas de fuentes externas.
+- 🛡️ **Gestión de errores y respaldos reversibles:** ejecución segura en Bash, detección de sesión X11/Wayland, copias de seguridad previas a los cambios y desinstalador local (`~/.macos-theme-setup/uninstall.sh`).
+- 📦 **Dependencias y fuentes persistentes:** repositorios clonados en `sources/` para facilitar actualizaciones posteriores sin descargar todo de nuevo.
+- 🔤 **Fuentes:** SF Pro, SF Compact, SF Mono y New York, junto con ajustes de renderizado `fontconfig`.
 - 🧩 **Liquid Glass:** extensión de GNOME para efectos de transparencia y desenfoque.
-- 🌅 **Fondos dinámicos:** fondos inspirados en Mojave y Sonoma, según el escritorio.
-- 🎨 **Tema GTK:** MacTahoe GTK con apariencia inspirada en macOS.
-- 🖼️ **Iconos:** tema MacTahoe y personalización de iconos.
+- 🌅 **Fondos dinámicos:** fondos inspirados en Mojave y WhiteSur según el escritorio, con cambio automático día/noche.
+- 🎨 **Tema GTK e iconos:** MacTahoe GTK y MacTahoe Icon Theme.
+- 🎭 **Tema Qt real con Kvantum:** instala `MacTahoe-kde` (con respaldo a `WhiteSur-kde`), genera `kvantum.kvconfig`, `qt5ct.conf` y `qt6ct.conf`, y configura `QT_STYLE_OVERRIDE=kvantum` en `/etc/environment` para unificar aplicaciones Qt5/Qt6 (VLC, OBS, qBittorrent, etc.).
 - 🔊 **Sonidos:** tema de sonidos inspirado en macOS Big Sur.
 - 🔍 **Spotlight:** lanzador Rofi personalizado.
-- 🚀 **Dock:** integración de Plank y sus temas en los escritorios correspondientes.
-- 🖥️ **Plymouth:** pantalla de arranque personalizada.
-- 🦊 **Firefox:** personalización visual con identidad de Safari.
+- 🚀 **Dock:** integración de Plank en X11 (omitido automáticamente en sesiones Wayland, con opción `--force-plank` en Cinnamon).
+- 🖥️ **Plymouth:** pantalla de arranque personalizada (opcional con `--no-plymouth`).
+- 🦊 **Firefox → Safari limpio:** reinstalación de Firefox nativo `.deb` oficial de Mozilla (con APT pinning) y aplicación de `Safari-Theme-for-Firefox` (`userChrome.css`, `lib/` y `user.js`). En Cinnamon y XFCE se ofrece `--keep-firefox` para conservar la instalación actual.
 - 🎵 **Zuno:** cliente de YouTube Music personalizado como Apple Music.
-- 📡 **LocalSend:** transferencia de archivos en red local.
-- 📺 **IPTVnator:** reproductor multimedia personalizado como Apple TV.
-- 📝 **ONLYOFFICE:** integración visual de Desktop Editors.
+- 📡 **LocalSend:** transferencia de archivos en red local (con inicio automático en bandeja).
+- 📺 **IPTVnator:** reproductor multimedia personalizado como Apple TV (junto con `mpv` y códecs GStreamer en XFCE).
+- 📝 **ONLYOFFICE:** integración visual de Desktop Editors con mensajes de progreso durante la descarga desde Flathub.
 - 🔐 **GDM:** personalización de la pantalla de inicio de sesión en GNOME, cuando corresponda.
-- 🪟 **Gestión de ventanas:** utilidades para centrar ventanas y administrar aplicaciones.
-- ⌨️ **Atajos:** configuraciones de teclado inspiradas en macOS.
-- ✏️ **Fontconfig:** ajustes de renderizado tipográfico.
+- 🕒 **Barra superior fija en GNOME:** fecha y hora ancladas al extremo derecho (`just-perfection` con `clock-menu-position-offset 20`, sin segundos) y números tabulares (`tabular-nums`) para evitar desplazamientos horizontales.
+- 🪟 **Gestión de ventanas y atajos:** utilidades inspiradas en macOS; en XFCE, `<Super>q` usa la acción nativa `close_window_key` de `xfwm4`.
+- 🔧 **Parches de estabilidad en XFCE:** conserva el parche anti-crash de `whiskermenu` (`xfce4-panel -r` → `true`) y la recarga/reparación del fondo negro en `xfdesktop`.
 - 💻 **Terminal:** personalización de fuentes y colores.
 - 🪔 **Magic Lamp:** efecto de minimización en GNOME y Cinnamon.
-- 🎭 **Aplicaciones Qt:** ajustes visuales para aplicaciones compatibles.
 - 👁️ **Quick Look:** vista previa de archivos mediante herramientas compatibles con cada entorno.
-- 📜 **Configuración del touchpad:** desplazamiento natural y opciones de interacción.
-- 👆 **Fusuma:** gestos multitáctiles cuando el hardware y los controladores lo permiten.
-- 🍏 **Acerca de este Mac:** información del equipo y acceso a herramientas del proyecto.
-- 🌙 **Modo oscuro automático:** programación del cambio de apariencia.
-- 📁 **Finder:** personalización del explorador de archivos.
+- 📜 **Touchpad y Fusuma:** desplazamiento natural y gestos multitáctiles mediante gema `fusuma` y servicio `fusuma.service` (en X11).
+- 🍏 **Acerca de este Mac:** ventana informativa (`about-this-mac`) con escapado seguro de texto Pango.
+- 🌓 **CLI `customize-mactahoe`:** cambio rápido entre modo claro y oscuro (incluyendo colores de acento en GNOME).
+- 🏷️ **Hostname opcional:** el cambio de nombre del equipo (`MacBook-Pro` en GNOME/Cinnamon, `MacBook-Neo` en XFCE) solo se aplica si se pasa `--set-hostname`.
 
-> **Importante:** la disponibilidad de cada característica depende del escritorio, la versión del sistema, las dependencias instaladas y las capacidades del hardware. No todas las funciones están disponibles en los tres entornos.
+> **Importante:** la disponibilidad de cada característica depende del escritorio, la versión del sistema, el tipo de sesión (X11/Wayland) y las capacidades del hardware.
 
 ---
 
 ## 🖥️ Compatibilidad
-
-El proyecto contempla las siguientes distribuciones y entornos gráficos:
 
 | Distribución | Escritorio contemplado | Estado |
 |---|---|---|
@@ -94,69 +89,47 @@ El proyecto contempla las siguientes distribuciones y entornos gráficos:
 
 - KDE Plasma.
 - LXQt.
-- Otros escritorios que no estén contemplados en la lista de compatibilidad.
-
-El instalador principal no ejecutará un instalador de escritorio si no puede identificar un entorno admitido o si la combinación de distribución y escritorio no está contemplada en su configuración.
-
-> **Nota sobre compatibilidad:** que una distribución aparezca en esta lista no significa que todas sus versiones estén verificadas. La compatibilidad definitiva depende de las pruebas de los instaladores individuales y de sus gestores de paquetes.
+- Otros escritorios no contemplados en la lista de compatibilidad.
 
 ---
 
 ## 📊 Diferencias entre escritorios
 
-El proyecto utiliza un instalador independiente para cada entorno gráfico.
-
 | Característica | GNOME | Cinnamon | XFCE |
 |---|---|---|---|
 | Gestor de ventanas | Mutter | Muffin | xfwm4 |
+| Detección Wayland | Sí | Sí (omite Plank y `fusuma.service`) | Sí (omite Plank y `fusuma.service`) |
 | Magic Lamp | Sí | Sí | No |
 | Liquid Glass | Sí | No | No |
-| Panel principal | Dash to Dock | Panel nativo personalizado | Panel personalizado |
+| Panel / Dock | Dash to Dock | Panel nativo / Plank (X11) | Panel XFCE (`whiskermenu` parcheado) / Plank (X11) |
+| Tema Qt (Kvantum) | Sí (`MacTahoe-kde` / `WhiteSur-kde`) | Sí (`MacTahoe-kde` / `WhiteSur-kde`) | Sí (`MacTahoe-kde` / `WhiteSur-kde`) |
+| Firefox → Safari | Sí (reinstalación limpia `.deb`) | Sí (reinstalación limpia o `--keep-firefox`) | Sí (reinstalación limpia o `--keep-firefox`) |
 | Explorador | Nautilus | Nemo | Thunar |
 | Terminal | GNOME Terminal | Configuración GTK | XFCE Terminal |
 | Pantalla de bloqueo | Nativa de GNOME | Nativa de Cinnamon | light-locker |
-| OSD | Extensiones | OSD nativo | Herramientas XFCE |
-| Fondo dinámico | Mojave | Extensión Cinnamon | Fondo estático |
+| Fondo dinámico | Mojave | Extensión Cinnamon / Mojave | Mojave (`xfdesktop` autoreparado) |
+| Reloj / barra fija | Anclado a la derecha con `tabular-nums` | Nativo | Nativo |
+| `customize-mactahoe` | `dark`, `light`, `accent <color>` | `dark`, `light` | `dark`, `light` |
+| Hostname (`--set-hostname`) | `MacBook-Pro` | `MacBook-Pro` | `MacBook-Neo` |
 | Portapapeles | Clipboard Indicator | Clipit | xfce4-clipman-plugin |
-| Luz nocturna | Configuración automática | No configurada explícitamente | No configurada explícitamente |
-
-### Componentes comunes
-
-Los siguientes componentes forman parte de la personalización general del proyecto, aunque su integración puede variar:
-
-- Fuentes y ajustes tipográficos.
-- Tema GTK e iconos.
-- Sonidos del sistema.
-- Aplicaciones personalizadas.
-- Herramientas de gestión de ventanas.
-- Gestos multitáctiles.
-- Plymouth.
-- Configuración visual de aplicaciones Qt.
-- Utilidades de actualización y personalización.
+| Menú global opcional | Extensión / Shell | No aplica | `xfce4-appmenu-plugin` |
 
 ---
 
 ## 📋 Requisitos
 
-Antes de iniciar la instalación, comprueba lo siguiente:
-
-- Una distribución Linux contemplada en la sección de compatibilidad.
-- GNOME 46 o superior, Cinnamon 5.4 o superior, o XFCE 4.18 o superior.
-- Una sesión gráfica iniciada.
-- Conexión a internet.
-- Aproximadamente 4 GB de espacio disponible, como estimación.
-- Bash.
-- `sudo` y permisos de administrador.
-- Git para clonar el repositorio.
+- Una distribución Linux compatible.
+- GNOME 46+, Cinnamon 5.4+ o XFCE 4.18+.
+- Una sesión gráfica iniciada (no ejecutar desde una terminal root independiente).
+- Conexión a internet y aproximadamente 4 GB de espacio disponible.
+- Bash, `sudo` y Git.
 - Una copia de seguridad de tus configuraciones personales.
 
 ### Recomendaciones importantes
 
-1. Cierra las aplicaciones que puedan verse afectadas por la personalización.
+1. Cierra las aplicaciones abiertas, especialmente **Firefox**, antes de iniciar la instalación.
 2. Guarda tus documentos y trabajos abiertos.
-3. Realiza una copia de seguridad de tus configuraciones.
-4. Ejecuta el instalador desde tu sesión gráfica habitual.
-5. No ejecutes el instalador desde una sesión root independiente.
+3. Ejecuta el instalador desde tu sesión gráfica habitual.
 
 ---
 
@@ -164,84 +137,29 @@ Antes de iniciar la instalación, comprueba lo siguiente:
 
 ### Método recomendado: clonar el repositorio completo
 
-Este método es el recomendado porque el instalador principal necesita acceder a los scripts específicos de cada escritorio.
-
-Clona el repositorio:
+`install.sh` necesita tener `gnome.sh`, `cinnamon.sh` y `xfce.sh` en el mismo directorio:
 
 ```bash
 git clone https://github.com/AntonSiMal/Them-macOS-Tahoe-Installer-for-Linux.git
-```
-
-Entra al directorio:
-
-```bash
 cd Them-macOS-Tahoe-Installer-for-Linux
-```
-
-Concede permisos de ejecución:
-
-```bash
 chmod +x install.sh
-```
-
-Inicia el instalador:
-
-```bash
 sudo ./install.sh
 ```
 
-El instalador realizará las siguientes comprobaciones:
+También puedes pasar banderas directamente a `install.sh` (se reenvían al script del escritorio detectado):
 
-1. Identificará la distribución Linux.
-2. Comprobará que la distribución esté contemplada.
-3. Identificará el usuario que inició la sesión.
-4. Detectará el entorno gráfico.
-5. Validará la combinación de distribución y escritorio.
-6. Seleccionará el instalador correspondiente.
-7. Solicitará confirmación antes de comenzar.
-8. Ejecutará el script específico del escritorio.
+```bash
+sudo ./install.sh --no-plymouth --keep-firefox
+```
 
 ### Instalación rápida mediante descarga
 
-No descargues únicamente `install.sh` en `/tmp`. El instalador principal necesita tener disponibles `gnome.sh`, `cinnamon.sh` y `xfce.sh` en el mismo directorio.
-
-Para utilizar el método rápido, clona el repositorio completo:
-
 ```bash
 git clone https://github.com/AntonSiMal/Them-macOS-Tahoe-Installer-for-Linux.git /tmp/macOS-Tahoe-Installer
-```
-
-Entra al directorio:
-
-```bash
 cd /tmp/macOS-Tahoe-Installer
-```
-
-Concede permisos:
-
-```bash
 chmod +x install.sh
-```
-
-Ejecuta:
-
-```bash
 sudo ./install.sh
 ```
-
----
-
-## 🧭 Detección automática del escritorio
-
-El instalador principal reconoce los siguientes entornos:
-
-- GNOME.
-- Cinnamon.
-- XFCE.
-
-La detección prioriza las variables de la sesión gráfica y utiliza procesos del usuario como mecanismo alternativo.
-
-El instalador no debe ejecutarse desde una terminal root independiente, ya que necesita identificar correctamente al usuario original y acceder a su sesión gráfica.
 
 ### Instaladores individuales
 
@@ -255,37 +173,47 @@ No ejecutes los tres instaladores manualmente sobre el mismo escritorio.
 
 ---
 
+## ⚙️ Opciones de línea de comandos
+
+| Bandera | Disponible en | Descripción |
+|---|---|---|
+| `--no-plymouth` | GNOME, Cinnamon, XFCE | Omite la instalación del tema de arranque Plymouth. |
+| `--no-apps` | GNOME, Cinnamon, XFCE | Omite LocalSend, Zuno (Apple Music), IPTVnator (Apple TV) y ONLYOFFICE. |
+| `--set-hostname` | GNOME, Cinnamon, XFCE | Cambia el hostname del equipo (`MacBook-Pro` o `MacBook-Neo`). Es opt-in. |
+| `--keep-firefox` | Cinnamon, XFCE | Conserva el Firefox actual (sin desinstalación previa) y solo aplica `Safari-Theme-for-Firefox`. |
+| `--force-plank` | Cinnamon | Activa Plank incluso en sesión Wayland (no recomendado). |
+| `-h`, `--help` | GNOME, Cinnamon, XFCE | Muestra la ayuda de uso del script. |
+
+### Utilidad rápida `customize-mactahoe`
+
+Una vez instalado, puedes cambiar la apariencia desde cualquier terminal:
+
+```bash
+# En GNOME, Cinnamon y XFCE
+customize-mactahoe dark
+customize-mactahoe light
+
+# Solo en GNOME (colores de acento)
+customize-mactahoe accent <blue|teal|green|yellow|orange|red|pink|purple|slate>
+```
+
+---
+
 ## 🔄 Actualización
 
-Para obtener las últimas mejoras del proyecto, utiliza el instalador de actualización.
-
-Descarga el actualizador:
+El actualizador (`update.sh`) lee los repositorios persistentes en `sources/` y actualiza, entre otros, `MacTahoe-gtk-theme`, `MacTahoe-kde` (Kvantum), `Safari-Theme-for-Firefox` y `bigsur-sound`, preservando la configuración del reloj fijo en GNOME (`clock-menu-position-offset 20`), `about-this-mac` y el tamaño de cursor.
 
 ```bash
 curl -fL https://raw.githubusercontent.com/AntonSiMal/Them-macOS-Tahoe-Installer-for-Linux/main/update.sh -o /tmp/mac-updater.sh
-```
-
-Concede permisos:
-
-```bash
 chmod +x /tmp/mac-updater.sh
-```
-
-Ejecuta:
-
-```bash
 sudo /tmp/mac-updater.sh
 ```
 
-> **Importante:** el actualizador debe comprobar las dependencias, la distribución y el escritorio antes de modificar archivos. Revisa las instrucciones que muestre durante su ejecución.
+> **Importante:** el actualizador valida dependencias, distribución y escritorio antes de modificar archivos.
 
 ---
 
 ## ⌨️ Atajos de teclado
-
-El proyecto configura atajos inspirados en macOS. La disponibilidad y las combinaciones exactas pueden variar según el escritorio y los atajos existentes.
-
-### Búsqueda y aplicaciones
 
 | Atajo | Acción |
 |---|---|
@@ -293,21 +221,11 @@ El proyecto configura atajos inspirados en macOS. La disponibilidad y las combin
 | `Super + I` | Acerca de este Mac |
 | `Super + E` | Abrir el explorador de archivos |
 | `Ctrl + Alt + T` | Abrir la terminal |
-
-### Gestión de ventanas
-
-| Atajo | Acción |
-|---|---|
-| `Super + Q` | Cerrar la aplicación activa |
+| `Super + Q` | Cerrar la aplicación activa (`close_window_key` nativo en XFCE) |
 | `Super + M` | Minimizar la ventana |
 | `Super + Flecha arriba` | Maximizar o restaurar |
 | `Super + C` | Centrar la ventana |
 | `Ctrl + Alt + Esc` | Herramienta de cierre forzoso, si está configurada |
-
-### Áreas de trabajo y sistema
-
-| Atajo | Acción |
-|---|---|
 | `Super + 1/2/3` | Cambiar de área de trabajo, si está configurado |
 | `Ctrl + Alt + ←/→` | Cambiar de área de trabajo |
 | `Super + D` | Mostrar u ocultar el escritorio |
@@ -317,132 +235,87 @@ El proyecto configura atajos inspirados en macOS. La disponibilidad y las combin
 
 ## 🔁 Después de la instalación
 
-Algunos cambios requieren reiniciar componentes de la sesión o el sistema.
-
 | Entorno | Acción recomendada |
 |---|---|
 | GNOME con Wayland | Cerrar sesión y volver a entrar |
 | GNOME con X11 | Seguir las indicaciones del instalador |
 | Cinnamon | Seguir las indicaciones del instalador |
 | XFCE | Cerrar sesión y volver a entrar si es necesario |
-| Todos | Reiniciar el equipo cuando se hayan modificado permisos de grupos o Plymouth |
+| Todos | Reiniciar el equipo si se modificaron grupos (`input`), `/etc/environment` (Kvantum) o Plymouth |
 
-**Reinicio recomendado:** si el instalador agrega tu usuario al grupo `input` para Fusuma, debes iniciar una nueva sesión o reiniciar el sistema para que se apliquen los nuevos permisos. Para cambios de Plymouth, normalmente también es necesario reiniciar.
+**Firefox (`Safari-Theme-for-Firefox`):** para completar la integración visual de las pestañas y barra de direcciones, instala opcionalmente desde Mozilla Add-ons:
+- [Safari Adapt Light](https://addons.mozilla.org/en-US/firefox/addon/safari-adapt-light/)
+- [Safari Adapt Dark](https://addons.mozilla.org/en-US/firefox/addon/safari-adapt-dark/)
+- [Reload in Address Bar](https://addons.mozilla.org/en-US/firefox/addon/reload-in-address-bar/)
 
 ---
 
 ## 🗑️ Desinstalación
 
-El proyecto incluye un script de desinstalación para revertir las personalizaciones realizadas.
-
-Descarga el script:
+El script `uninstall.sh` ejecuta primero el desinstalador local (`~/.macos-theme-setup/uninstall.sh`) si existe, y luego limpia los temas GTK/iconos/Kvantum, `QT_STYLE_OVERRIDE=kvantum` en `/etc/environment`, `fusuma.service`, `about-this-mac`, `customize-mactahoe`, apps personalizadas, accesos directos y el hostname (si fue cambiado a `MacBook-Pro`).
 
 ```bash
 curl -fL https://raw.githubusercontent.com/AntonSiMal/Them-macOS-Tahoe-Installer-for-Linux/main/uninstall.sh -o /tmp/mac-uninstaller.sh
-```
-
-Concede permisos:
-
-```bash
 chmod +x /tmp/mac-uninstaller.sh
-```
-
-Ejecuta:
-
-```bash
 sudo /tmp/mac-uninstaller.sh
 ```
 
-### Antes de desinstalar
-
-- Realiza una copia de seguridad de tus archivos personales.
-- Comprueba que existan los respaldos creados durante la instalación.
-- Lee las confirmaciones que muestre el desinstalador.
-- No elimines manualmente los directorios de respaldo antes de completar el proceso.
-
-La restauración depende de los respaldos disponibles y de los cambios que haya realizado el instalador. No debe asumirse que las aplicaciones o configuraciones externas modificadas después de la instalación se restaurarán automáticamente.
+- Haz una copia de seguridad de tus archivos personales antes de desinstalar.
+- No elimines manualmente los directorios de respaldo hasta terminar el proceso.
 
 ---
 
 ## 🐛 Solución de problemas
 
+### Las aplicaciones Qt (VLC, OBS, qBittorrent) no toman el tema
+Cierra sesión y vuelve a entrar (o reinicia) para que se cargue `QT_STYLE_OVERRIDE=kvantum` desde `/etc/environment`. Comprueba que la variable esté activa:
+
+```bash
+echo "$QT_STYLE_OVERRIDE"
+```
+
+### El tema Safari no se aplica en Firefox
+Verifica que el perfil activo tenga `toolkit.legacyUserProfileCustomizations.stylesheets` habilitado y los archivos `chrome/userChrome.css` y `chrome/lib/`. Reinicia Firefox después de instalar los complementos recomendados.
+
 ### Los gestos multitáctiles no funcionan
-
-Fusuma necesita que el usuario tenga los permisos adecuados para acceder a los dispositivos de entrada.
-
-Comprueba los grupos:
+Fusuma requiere X11 y pertenencia al grupo `input`. Comprueba tus grupos:
 
 ```bash
 groups "$USER"
 ```
 
-Si el usuario fue agregado al grupo `input`, cierra sesión y vuelve a entrar o reinicia el equipo.
+Si fuiste agregado al grupo `input`, cierra sesión y vuelve a entrar o reinicia el equipo.
 
 ### El fondo dinámico no cambia
-
-Comprueba que la hora del sistema esté sincronizada:
+Comprueba la sincronización de hora del sistema:
 
 ```bash
 timedatectl status
-```
-
-Si el servicio de sincronización está disponible, puedes habilitarlo con:
-
-```bash
 sudo timedatectl set-ntp true
 ```
 
 ### Liquid Glass o Magic Lamp no funcionan
-
-La disponibilidad depende de la versión del escritorio, la extensión y el tipo de sesión.
-
-En GNOME Wayland, cierra sesión y vuelve a entrar después de instalar o modificar extensiones.
+Depende de la versión del escritorio, la extensión y el tipo de sesión. En GNOME Wayland, cierra sesión y vuelve a entrar después de instalar o actualizar extensiones.
 
 ### Las fuentes no se aplican
-
-Actualiza la caché:
+Actualiza la caché y comprueba las fuentes instaladas:
 
 ```bash
 fc-cache -fv
-```
-
-Comprueba si las fuentes están instaladas:
-
-```bash
 fc-list | grep -i "SF Pro"
 ```
 
 ### LocalSend no encuentra otros dispositivos
-
-Comprueba que ambos dispositivos estén en la misma red y que el firewall permita la comunicación.
-
-El puerto habitual de LocalSend es `53317` TCP y UDP. Verifica también que tu router no tenga activada la función de aislamiento entre clientes.
-
-### IPTVnator presenta problemas de reproducción
-
-Comprueba que las dependencias multimedia estén instaladas y que Xwayland esté disponible si tu sesión Wayland necesita compatibilidad con aplicaciones X11.
+Comprueba que ambos dispositivos estén en la misma red y que el firewall permita el puerto `53317` TCP/UDP.
 
 ### El instalador no detecta el escritorio
-
-Comprueba las variables de sesión:
+Revisa las variables de sesión desde una terminal dentro de tu sesión gráfica normal:
 
 ```bash
 echo "$XDG_CURRENT_DESKTOP"
 echo "$XDG_SESSION_DESKTOP"
 echo "$DESKTOP_SESSION"
 ```
-
-Ejecuta el instalador desde una terminal abierta en tu sesión gráfica normal.
-
-### El instalador indica que la distribución no es compatible
-
-Comprueba la identificación de tu sistema:
-
-```bash
-cat /etc/os-release
-```
-
-El instalador solo acepta las distribuciones y combinaciones contempladas en su configuración.
 
 ---
 
@@ -465,55 +338,44 @@ Them-macOS-Tahoe-Installer-for-Linux/
 └── LICENSE
 ```
 
-Los instaladores individuales contienen la personalización específica de cada escritorio. El instalador principal se encarga de validar el entorno y seleccionar el script correspondiente.
-
 ---
 
 ## 🙏 Créditos
 
-Este proyecto utiliza herramientas, temas y recursos desarrollados por terceros. Se reconoce el trabajo de sus respectivos autores y comunidades.
-
 | Proyecto | Autor o comunidad | Aporte |
 |---|---|---|
-| [MacTahoe GTK Theme](https://github.com/vinceliuice/MacTahoe-gtk-theme) | vinceliuice | Tema GTK |
-| [MacTahoe Icon Theme](https://github.com/vinceliuice/MacTahoe-icon-theme) | vinceliuice | Iconos |
-| [SFWindows](https://github.com/bradleyhodges/SFWindows) | bradleyhodges | Fuentes |
-| [Liquid Glass](https://github.com/ryohsuke1231/liquid-glass) | ryohsuke1231 | Efectos para GNOME |
-| [Compiz Alike Magic Lamp](https://github.com/hermes83/compiz-alike-magic-lamp-effect) | hermes83 | Efecto Magic Lamp para GNOME |
-| [Cinnamon Magic Lamp](https://github.com/klangman/CinnamonMagicLamp) | klangman | Efecto Magic Lamp para Cinnamon |
-| [WhiteSur Wallpapers](https://github.com/vinceliuice/WhiteSur-wallpapers) | vinceliuice | Fondos de pantalla |
-| [Mojave Dynamic Wallpaper](https://github.com/japamax/gnome-kde-dynamic-wallpaper-mojave) | japamax | Fondos dinámicos |
-| [macOS Big Sur Sound Theme](https://github.com/gxanshu/macos-bigsur-sound-theme-linux) | gxanshu | Sonidos |
-| [Rofi Spotlight](https://github.com/eromatiya/rofi-spotlight) | eromatiya | Lanzador |
-| [Plank Themes](https://github.com/Macintosh98/MacOS-Mojave-Plank-themes) | Macintosh98 | Temas para Plank |
-| [Apple Mac Plymouth](https://github.com/navisjayaseelan/apple-mac-plymouth) | navisjayaseelan | Tema Plymouth |
-| [Cinnamon Dynamic Wallpaper](https://github.com/TobiZog/cinnamon-dynamic-wallpaper) | TobiZog | Fondos dinámicos para Cinnamon |
-| [Fusuma](https://github.com/iberianpig/fusuma) | iberianpig | Gestos multitáctiles |
-| [GNOME Sushi](https://github.com/GNOME/sushi) | GNOME Project | Vista previa de archivos |
-| [Zuno](https://github.com/noFAYZ/zuno) | noFAYZ | Cliente de YouTube Music |
-| [LocalSend](https://github.com/localsend/localsend) | LocalSend | Transferencia de archivos |
-| [IPTVnator](https://github.com/4gray/iptvnator) | 4gray | Reproductor IPTV |
-| [ONLYOFFICE](https://github.com/ONLYOFFICE/DesktopEditors) | ONLYOFFICE | Suite ofimática |
+| [MacTahoe GTK Theme](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fvinceliuice%2FMacTahoe-gtk-theme) | vinceliuice | Tema GTK |
+| [MacTahoe Icon Theme](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fvinceliuice%2FMacTahoe-icon-theme) | vinceliuice | Iconos |
+| [MacTahoe KDE (Kvantum)](https://github.com/vinceliuice/MacTahoe-kde) | vinceliuice | Tema Kvantum para apps Qt5/Qt6 |
+| [WhiteSur KDE (Kvantum)](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fvinceliuice%2FWhiteSur-kde) | vinceliuice | Tema Kvantum de respaldo |
+| [Safari Theme for Firefox](https://github.com/diedummydie/Safari-Theme-for-Firefox) | diedummydie | Tema Safari para Firefox |
+| [SFWindows](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fbradleyhodges%2FSFWindows) | bradleyhodges | Fuentes |
+| [Liquid Glass](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fryohsuke1231%2Fliquid-glass) | ryohsuke1231 | Efectos para GNOME |
+| [Compiz Alike Magic Lamp](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fhermes83%2Fcompiz-alike-magic-lamp-effect) | hermes83 | Efecto Magic Lamp para GNOME |
+| [Cinnamon Magic Lamp](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fklangman%2FCinnamonMagicLamp) | klangman | Efecto Magic Lamp para Cinnamon |
+| [WhiteSur Wallpapers](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fvinceliuice%2FWhiteSur-wallpapers) | vinceliuice | Fondos de pantalla |
+| [Mojave Dynamic Wallpaper](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fjapamax%2Fgnome-kde-dynamic-wallpaper-mojave) | japamax | Fondos dinámicos |
+| [macOS Big Sur Sound Theme](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fgxanshu%2Fmacos-bigsur-sound-theme-linux) | gxanshu | Sonidos |
+| [Rofi Spotlight](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Feromatiya%2Frofi-spotlight) | eromatiya | Lanzador |
+| [Plank Themes](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FMacintosh98%2FMacOS-Mojave-Plank-themes) | Macintosh98 | Temas para Plank |
+| [Apple Mac Plymouth](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fnavisjayaseelan%2Fapple-mac-plymouth) | navisjayaseelan | Tema Plymouth |
+| [Cinnamon Dynamic Wallpaper](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FTobiZog%2Fcinnamon-dynamic-wallpaper) | TobiZog | Fondos dinámicos para Cinnamon |
+| [Fusuma](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Fiberianpig%2Ffusuma) | iberianpig | Gestos multitáctiles |
+| [GNOME Sushi](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FGNOME%2Fsushi) | GNOME Project | Vista previa de archivos |
+| [Zuno](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FnoFAYZ%2Fzuno) | noFAYZ | Cliente de YouTube Music |
+| [LocalSend](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2Flocalsend%2Flocalsend) | LocalSend | Transferencia de archivos |
+| [IPTVnator](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2F4gray%2Fiptvnator) | 4gray | Reproductor IPTV |
+| [ONLYOFFICE](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FONLYOFFICE%2FDesktopEditors) | ONLYOFFICE | Suite ofimática |
 
 ---
 
 ## ⚖️ Licencia y aviso legal
 
-Este proyecto está distribuido bajo la **Licencia MIT**. Consulta el archivo [LICENSE](LICENSE) para conocer sus términos.
+Este proyecto está distribuido bajo la **Licencia MIT**. Consulta el archivo [LICENSE](https://www.google.com/search?q=LICENSE) para conocer sus términos.
 
-### Marcas y recursos de terceros
+macOS, Apple, Safari, Apple Music, Apple TV, Finder, SF Pro, SF Compact, SF Mono y New York son marcas o denominaciones asociadas a Apple Inc. Este proyecto es independiente y no está afiliado, patrocinado ni respaldado por Apple Inc.
 
-macOS, Apple, Safari, Apple Music, Apple TV, Finder, SF Pro, SF Compact, SF Mono y New York son marcas o denominaciones asociadas a Apple Inc.
-
-Este proyecto es independiente y no está afiliado, patrocinado ni respaldado por Apple Inc.
-
-Las fuentes, sonidos, iconos, fondos y demás recursos de terceros conservan sus respectivas condiciones de licencia. El usuario es responsable de comprobar que su uso cumple los términos aplicables.
-
-### Aplicaciones de terceros
-
-Zuno, IPTVnator, LocalSend y ONLYOFFICE son proyectos independientes. Este instalador no proporciona servicios de suscripción, contenido audiovisual ni listas de reproducción de terceros.
-
-El usuario es responsable del contenido y los servicios que utilice mediante estas aplicaciones.
+Zuno, IPTVnator, LocalSend y ONLYOFFICE son proyectos independientes. El usuario es responsable del contenido, licencias y servicios que utilice mediante estas aplicaciones y recursos de terceros.
 
 ---
 
@@ -522,43 +384,19 @@ El usuario es responsable del contenido y los servicios que utilice mediante est
 Las contribuciones son bienvenidas.
 
 1. Realiza un fork del repositorio.
-2. Crea una rama para tu cambio:
+2. Crea una rama para tu cambio: `git checkout -b feature/mi-funcionalidad`
+3. Guarda los cambios: `git commit -m "Añade nueva funcionalidad"`
+4. Envía la rama: `git push origin feature/mi-funcionalidad`
+5. Abre un Pull Request.
 
-   ```bash
-   git checkout -b feature/mi-funcionalidad
-   ```
-
-3. Realiza tus modificaciones.
-4. Guarda los cambios:
-
-   ```bash
-   git commit -m "Añade nueva funcionalidad"
-   ```
-
-5. Envía la rama:
-
-   ```bash
-   git push origin feature/mi-funcionalidad
-   ```
-
-6. Abre un Pull Request.
-
-### Reportar problemas
-
-Si encuentras un error, abre un [Issue](https://github.com/AntonSiMal/Them-macOS-Tahoe-Installer-for-Linux/issues) e incluye:
-
-- Distribución y versión.
-- Entorno de escritorio y versión.
-- Tipo de sesión: Wayland o X11.
-- Mensaje de error completo.
-- Pasos para reproducir el problema.
+Si encuentras un error, abre un [Issue](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FAntonSiMal%2FThem-macOS-Tahoe-Installer-for-Linux%2Fissues) indicando distribución, versión, entorno de escritorio, tipo de sesión (Wayland o X11) y mensaje de error completo.
 
 ---
 
-<div align="center">
+&lt;div align=&quot;center&quot;&gt;
 
-**Hecho con ❤️ por [AntonSiMal](https://github.com/AntonSiMal) para la comunidad Linux.**
+**Hecho con ❤️ por [AntonSiMal](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FAntonSiMal) para la comunidad Linux.**
 
 [⬆️ Volver arriba](#macos-tahoe-installer-for-linux)
 
-</div>
+&lt;/div&gt;
