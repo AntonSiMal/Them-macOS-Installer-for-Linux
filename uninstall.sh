@@ -88,15 +88,36 @@ IS_GNOME=false; IS_CINNAMON=false
 # =============================================================================
 echo -e "${YELLOW}🗑️  [1/9] Eliminando archivos, scripts y configuraciones...${NC}"
 
+# Si gnome.sh dejó su desinstalador y respaldo reversible, ejecutarlos primero
+if [ -x "$REAL_HOME/.macos-theme-setup/uninstall.sh" ]; then
+    echo -e "${BLUE}      → Ejecutando desinstalador interno de gnome.sh...${NC}"
+    run_as_user bash "$REAL_HOME/.macos-theme-setup/uninstall.sh" || true
+fi
+
 # 2.1. Scripts auxiliares y servicios
 rm -f "$REAL_HOME/.local/bin/about-this-mac.sh"
+rm -f "$REAL_HOME/.local/bin/about-this-mac"
+rm -f "$REAL_HOME/.local/bin/customize-mactahoe"
+rm -f "$REAL_HOME/.local/bin/macos-center-window"
+rm -f "$REAL_HOME/.local/bin/macos-quit-app"
+rm -f "$REAL_HOME/.local/bin/macos-spotlight"
+if [ -L "$REAL_HOME/.local/bin/fd" ]; then
+    _FD_TARGET="$(readlink -f "$REAL_HOME/.local/bin/fd" 2>/dev/null || true)"
+    [[ "$_FD_TARGET" == *fdfind ]] && rm -f "$REAL_HOME/.local/bin/fd"
+fi
+sudo rm -f /usr/local/bin/about-this-mac /usr/local/bin/customize-mactahoe 2>/dev/null || true
 rm -f "$REAL_HOME/.local/bin/auto-dark-mode.sh"
 rm -f "$REAL_HOME/.config/systemd/user/auto-dark-mode.service"
 rm -f "$REAL_HOME/.config/systemd/user/auto-dark-mode.timer"
+rm -f "$REAL_HOME/.config/systemd/user/fusuma.service"
 run_as_user systemctl --user disable --now auto-dark-mode.timer 2>/dev/null || true
 run_as_user systemctl --user daemon-reload 2>/dev/null || true
 
 rm -f "$REAL_HOME/.config/autostart/mac-startup-chime.desktop"
+rm -f "$REAL_HOME/.config/autostart/macos-startup-chime.desktop"
+rm -f "$REAL_HOME/.config/autostart/localsend.desktop"
+rm -f "$REAL_HOME/.config/autostart/fildem.desktop"
+rm -f "$REAL_HOME/.config/autostart/fusuma.desktop"
 rm -f "$REAL_HOME/.config/gtk-3.0/bookmarks"
 
 # 2.2. Iconos de escritorio creados
@@ -106,11 +127,16 @@ rm -f "$REAL_HOME/Desktop/$REAL_USER.desktop"
 
 # 2.3. Fuentes, Temas, Iconos y Sonidos
 rm -rf "$REAL_HOME/.local/share/fonts/SF"* "$REAL_HOME/.local/share/fonts/NewYork"*
-fc-cache -f > /dev/null 2>&1
+sudo rm -rf /usr/share/fonts/truetype/apple-fonts 2>/dev/null || true
+sudo fc-cache -f > /dev/null 2>&1 || true
 
-rm -rf "$REAL_HOME/.themes/MacTahoe"* "$REAL_HOME/.local/share/themes/MacTahoe"*
-rm -rf "$REAL_HOME/.icons/MacTahoe"* "$REAL_HOME/.local/share/icons/MacTahoe"*
+rm -rf "$REAL_HOME/.themes/MacTahoe"* "$REAL_HOME/.local/share/themes/MacTahoe"* "$REAL_HOME/.themes/WhiteSur"* "$REAL_HOME/.local/share/themes/WhiteSur"*
+sudo rm -rf /usr/share/themes/MacTahoe* /usr/share/themes/WhiteSur* 2>/dev/null || true
+rm -rf "$REAL_HOME/.icons/MacTahoe"* "$REAL_HOME/.local/share/icons/MacTahoe"* "$REAL_HOME/.icons/WhiteSur"* "$REAL_HOME/.local/share/icons/WhiteSur"*
+sudo rm -rf /usr/share/icons/MacTahoe* /usr/share/icons/WhiteSur* 2>/dev/null || true
 rm -rf "$REAL_HOME/.local/share/sounds/bigsur"
+sudo rm -rf /usr/share/sounds/bigsur 2>/dev/null || true
+sudo rm -f /usr/share/pixmaps/apple-logo.svg /usr/share/pixmaps/launchpad-dark.svg 2>/dev/null || true
 
 # 2.4. Wallpapers
 sudo rm -rf /usr/share/dynamicwallpapers/mojave-solar /usr/share/dynamicwallpapers/mojave-timed /usr/share/backgrounds/macOS 2>/dev/null || true
@@ -135,7 +161,11 @@ sudo gpasswd -d "$REAL_USER" input 2>/dev/null || true
 
 # 2.7. Qt, Quick Look y Portapapeles
 sudo sed -i '/QT_QPA_PLATFORMTHEME=qt5ct/d' /etc/environment 2>/dev/null || true
-rm -rf "$REAL_HOME/.config/qt5ct"
+sudo sed -i '/QT_STYLE_OVERRIDE=kvantum/d' /etc/environment 2>/dev/null || true
+rm -rf "$REAL_HOME/.config/Kvantum/MacTahoe"* "$REAL_HOME/.config/Kvantum/WhiteSur"*
+sudo rm -rf /usr/share/Kvantum/MacTahoe* /usr/share/Kvantum/WhiteSur* 2>/dev/null || true
+rm -f "$REAL_HOME/.config/Kvantum/kvantum.kvconfig"
+rm -rf "$REAL_HOME/.config/qt5ct" "$REAL_HOME/.config/qt6ct"
 sudo apt-get remove -y -qq sushi gloobus-preview 2>/dev/null || true
 sudo dnf remove -y -q sushi gloobus-preview 2>/dev/null || true
 sudo pacman -Rns --noconfirm sushi gloobus-preview 2>/dev/null || true
@@ -176,6 +206,8 @@ rm -f "$REAL_HOME/.local/share/applications/office.desktop"
 # Eliminar archivos "Hidden=true" que ocultaban los lanzadores originales
 rm -f "$REAL_HOME/.local/share/applications/firefox.desktop"
 rm -f "$REAL_HOME/.local/share/applications/firefox-esr.desktop"
+rm -f "$REAL_HOME/.local/share/applications/firefox_firefox.desktop"
+rm -f "$REAL_HOME/.local/share/applications/org.gnome.Nautilus.desktop"
 rm -f "$REAL_HOME/.local/share/applications/org.mozilla.firefox.desktop"
 rm -f "$REAL_HOME/.local/share/applications/zuno.desktop"
 rm -f "$REAL_HOME/.local/share/applications/com.zuno.desktop.desktop"
@@ -187,7 +219,8 @@ rm -f "$REAL_HOME/.local/share/applications/org.onlyoffice.desktopeditors.deskto
 rm -f "$REAL_HOME/.local/share/icons/hicolor/256x256/apps/safari.svg"
 rm -f "$REAL_HOME/.local/share/icons/hicolor/256x256/apps/applemusic.svg"
 rm -f "$REAL_HOME/.local/share/icons/hicolor/256x256/apps/appletv.svg"
-rm -f "$REAL_HOME/.local/share/icons/hicolor/256x256/apps/office.svg"
+rm -f "$REAL_HOME/.local/share/icons/hicolor/256x256/apps/office."*       "$REAL_HOME/.local/share/icons/hicolor/256x256/apps/safari."*       "$REAL_HOME/.local/share/icons/hicolor/256x256/apps/applemusic."*       "$REAL_HOME/.local/share/icons/hicolor/256x256/apps/appletv."*       "$REAL_HOME/.local/share/icons/hicolor/256x256/apps/localsend."*
+rm -f "$REAL_HOME/.local/share/icons/hicolor/scalable/apps/office.svg"       "$REAL_HOME/.local/share/icons/hicolor/scalable/apps/safari.svg"       "$REAL_HOME/.local/share/icons/hicolor/scalable/apps/applemusic.svg"       "$REAL_HOME/.local/share/icons/hicolor/scalable/apps/appletv.svg"       "$REAL_HOME/.local/share/icons/hicolor/scalable/apps/localsend.svg"
 
 # Eliminar configuración de IPTVnator (Apple TV)
 rm -rf "$REAL_HOME/.config/iptvnator"
@@ -209,11 +242,16 @@ echo ""
 # =============================================================================
 # 3. RESTAURAR NOMBRE DEL EQUIPO (HOSTNAME)
 # =============================================================================
-echo -e "${YELLOW}💻 [2/9] Restableciendo nombre del equipo...${NC}"
-sudo hostnamectl set-hostname "$REAL_USER" 2>/dev/null || true
-echo "$REAL_USER" | sudo tee /etc/hostname > /dev/null 2>/dev/null || true
-sudo sed -i "s/127.0.1.1.*/127.0.1.1\t$REAL_USER/g" /etc/hosts 2>/dev/null || true
-echo -e "${GREEN}✅ Nombre del equipo restablecido a: $REAL_USER${NC}"
+echo -e "${YELLOW}💻 [2/9] Verificando nombre del equipo...${NC}"
+CUR_HOST="$(hostname 2>/dev/null || true)"
+if [ "$CUR_HOST" = "MacBook-Pro" ]; then
+    sudo hostnamectl set-hostname "$REAL_USER" 2>/dev/null || true
+    echo "$REAL_USER" | sudo tee /etc/hostname > /dev/null 2>/dev/null || true
+    sudo sed -i "s/127.0.1.1.*/127.0.1.1\t$REAL_USER/g" /etc/hosts 2>/dev/null || true
+    echo -e "${GREEN}✅ Nombre del equipo restablecido a: $REAL_USER${NC}"
+else
+    echo -e "${BLUE}⏭️  Hostname actual ($CUR_HOST) conservado.${NC}"
+fi
 echo ""
 
 # =============================================================================
@@ -251,11 +289,15 @@ if [ "$IS_GNOME" = true ]; then
     run_as_user gnome-extensions disable dash-to-dock@micxgx.gmail.com 2>/dev/null || true
     run_as_user gnome-extensions disable clipboard-indicator@tudmotu.com 2>/dev/null || true
     run_as_user gnome-extensions disable ding@rastersoft.com 2>/dev/null || true
+    run_as_user gnome-extensions disable just-perfection-desktop@just-perfection 2>/dev/null || true
+    run_as_user gnome-extensions disable logomenu@aryan_k 2>/dev/null || true
+    run_as_user gnome-extensions disable window-title-is-back@fthx 2>/dev/null || true
+    run_as_user gnome-extensions disable blur-my-shell@aunetx 2>/dev/null || true
+    run_as_user gnome-extensions disable dash2dock-lite@icedman.github.com 2>/dev/null || true
+    run_as_user gnome-extensions disable fildemGMenu@gonza.com 2>/dev/null || true
     
     rm -rf "$REAL_HOME/.local/share/gnome-shell/extensions/liquid-glass@thinkingcoding1231.gmail.com"
     rm -rf "$REAL_HOME/.local/share/gnome-shell/extensions/"*magic-lamp*
-    
-    run_as_user gsettings reset org.gnome.terminal.legacy/default-profile
     
     echo -e "${GREEN}✅ Configuración de GNOME restaurada.${NC}"
     echo ""
@@ -348,11 +390,19 @@ echo ""
 # 8. RESTAURAR FIREFOX Y GDM
 # =============================================================================
 echo -e "${YELLOW}🦊 [7/9] Limpiando configuraciones profundas de Firefox y GDM...${NC}"
-rm -rf "$REAL_HOME/.mozilla/firefox/"*.default*/chrome 2>/dev/null || true
-rm -rf "$REAL_HOME/.var/app/org.mozilla.firefox/.mozilla/firefox/"*.default*/chrome 2>/dev/null || true
+for pf in "$REAL_HOME/.mozilla/firefox/"*.default* "$REAL_HOME/.var/app/org.mozilla.firefox/.mozilla/firefox/"*.default* "$REAL_HOME/snap/firefox/common/.mozilla/firefox/"*.default*; do
+    [ -d "$pf" ] || continue
+    rm -rf "$pf/chrome" 2>/dev/null || true
+    [ -f "$pf/user.js" ] && sed -i '/toolkit\.legacyUserProfileCustomizations\.stylesheets/d' "$pf/user.js" 2>/dev/null || true
+done
 
-if [ "$IS_GNOME" = true ] && [ -d "$REAL_HOME/.macos-theme-setup/MacTahoe-gtk-theme" ]; then
-    ( cd "$REAL_HOME/.macos-theme-setup/MacTahoe-gtk-theme" && sudo ./tweaks.sh -g -r > /dev/null 2>&1 ) || true
+if [ "$IS_GNOME" = true ]; then
+    for mt_dir in "$REAL_HOME/.macos-theme-setup/sources/MacTahoe-gtk-theme" "$REAL_HOME/.macos-theme-setup/MacTahoe-gtk-theme"; do
+        if [ -d "$mt_dir" ]; then
+            ( cd "$mt_dir" && sudo ./tweaks.sh -g -r > /dev/null 2>&1 ) || true
+            break
+        fi
+    done
 fi
 echo -e "${GREEN}✅ Limpieza de Firefox/GDM completada.${NC}"
 echo ""
