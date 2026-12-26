@@ -1,4 +1,3 @@
-
 #!/usr/bin/env bash
 
 # ============================================================
@@ -393,7 +392,7 @@ echo
 info "Iniciando instalación para $DESKTOP_NAME..."
 echo
 
-if bash "$INSTALLER_PATH"; then
+if bash "$INSTALLER_PATH" "$@"; then
     echo
     success "El instalador terminó su ejecución."
     info "Distribución: $DISTRO_NAME"
