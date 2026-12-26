@@ -37,6 +37,8 @@ run_as_user() {
 }
 
 WORKDIR="$REAL_HOME/.macos-theme-setup"
+SRC_DIR="$WORKDIR/sources"
+[ -d "$SRC_DIR" ] || SRC_DIR="$WORKDIR"
 VERSION_FILE="$WORKDIR/.installed_version"
 
 echo -e "${CYAN}╔══════════════════════════════════════════════════════════╗${NC}"
@@ -143,47 +145,64 @@ echo ""
 
 NEEDS_REINSTALL=()
 
-if update_repo "$WORKDIR/SFWindows" "https://github.com/bradleyhodges/SFWindows.git" "Fuentes Apple"; then
+if update_repo "$SRC_DIR/SFWindows" "https://github.com/bradleyhodges/SFWindows.git" "Fuentes Apple"; then
     NEEDS_REINSTALL+=("fonts")
 fi
 
-if update_repo "$WORKDIR/MacTahoe-gtk-theme" "https://github.com/vinceliuice/MacTahoe-gtk-theme.git" "Tema GTK MacTahoe"; then
+if update_repo "$SRC_DIR/MacTahoe-gtk-theme" "https://github.com/vinceliuice/MacTahoe-gtk-theme.git" "Tema GTK MacTahoe"; then
     NEEDS_REINSTALL+=("gtk")
 fi
 
-if update_repo "$WORKDIR/MacTahoe-icon-theme" "https://github.com/vinceliuice/MacTahoe-icon-theme.git" "Iconos MacTahoe"; then
+if update_repo "$SRC_DIR/MacTahoe-icon-theme" "https://github.com/vinceliuice/MacTahoe-icon-theme.git" "Iconos MacTahoe"; then
     NEEDS_REINSTALL+=("icons")
 fi
 
-if update_repo "$WORKDIR/WhiteSur-wallpapers" "https://github.com/vinceliuice/WhiteSur-wallpapers.git" "Wallpapers Sonoma"; then
+if update_repo "$SRC_DIR/WhiteSur-wallpapers" "https://github.com/vinceliuice/WhiteSur-wallpapers.git" "Wallpapers Sonoma"; then
     NEEDS_REINSTALL+=("wallpapers")
 fi
 
-if update_repo "$WORKDIR/rofi-spotlight" "https://github.com/eromatiya/rofi-spotlight.git" "Rofi Spotlight"; then
+if update_repo "$SRC_DIR/rofi-spotlight" "https://github.com/eromatiya/rofi-spotlight.git" "Rofi Spotlight"; then
     NEEDS_REINSTALL+=("rofi")
 fi
 
-if update_repo "$WORKDIR/MacOS-Mojave-Plank-themes" "https://github.com/Macintosh98/MacOS-Mojave-Plank-themes.git" "Temas Plank"; then
+if update_repo "$SRC_DIR/MacOS-Mojave-Plank-themes" "https://github.com/Macintosh98/MacOS-Mojave-Plank-themes.git" "Temas Plank"; then
     NEEDS_REINSTALL+=("plank")
 fi
 
 if [ "$IS_CINNAMON" = true ]; then
-    if update_repo "$WORKDIR/cinnamon-dynamic-wallpaper" "https://github.com/TobiZog/cinnamon-dynamic-wallpaper.git" "Cinnamon Dynamic Wallpaper"; then
+    if update_repo "$SRC_DIR/cinnamon-dynamic-wallpaper" "https://github.com/TobiZog/cinnamon-dynamic-wallpaper.git" "Cinnamon Dynamic Wallpaper"; then
         NEEDS_REINSTALL+=("cinnamon-dynamic")
     fi
 fi
 
 if [ "$IS_GNOME" = true ]; then
-    if update_repo "$WORKDIR/compiz-alike-magic-lamp-effect" "https://github.com/hermes83/compiz-alike-magic-lamp-effect.git" "Magic Lamp (GNOME)"; then
+    if update_repo "$SRC_DIR/compiz-alike-magic-lamp-effect" "https://github.com/hermes83/compiz-alike-magic-lamp-effect.git" "Magic Lamp (GNOME)"; then
         NEEDS_REINSTALL+=("magic-lamp-gnome")
     fi
-    if update_repo "$WORKDIR/liquid-glass" "https://github.com/ryohsuke1231/liquid-glass.git" "Liquid Glass"; then
-        NEEDS_REINSTALL+=("liquid-glass")
+    if [ -d "$SRC_DIR/liquid-glass" ]; then
+        if update_repo "$SRC_DIR/liquid-glass" "https://github.com/ryohsuke1231/liquid-glass.git" "Liquid Glass"; then
+            NEEDS_REINSTALL+=("liquid-glass")
+        fi
+    fi
+    if [ -d "$SRC_DIR/MacTahoe-kde" ]; then
+        if update_repo "$SRC_DIR/MacTahoe-kde" "https://github.com/vinceliuice/MacTahoe-kde.git" "Tema Kvantum (MacTahoe)"; then
+            NEEDS_REINSTALL+=("kvantum")
+        fi
+    fi
+    if [ -d "$SRC_DIR/Safari-Theme-for-Firefox" ]; then
+        if update_repo "$SRC_DIR/Safari-Theme-for-Firefox" "https://github.com/diedummydie/Safari-Theme-for-Firefox.git" "Safari Theme for Firefox"; then
+            NEEDS_REINSTALL+=("safari-ff")
+        fi
+    fi
+    if [ -d "$SRC_DIR/bigsur-sound" ]; then
+        if update_repo "$SRC_DIR/bigsur-sound" "https://github.com/gxanshu/macos-bigsur-sound-theme-linux.git" "Sonidos Big Sur"; then
+            NEEDS_REINSTALL+=("bigsur-sound")
+        fi
     fi
 fi
 
 if [ "$IS_CINNAMON" = true ]; then
-    if update_repo "$WORKDIR/CinnamonMagicLamp" "https://github.com/klangman/CinnamonMagicLamp.git" "Magic Lamp (Cinnamon)"; then
+    if update_repo "$SRC_DIR/CinnamonMagicLamp" "https://github.com/klangman/CinnamonMagicLamp.git" "Magic Lamp (Cinnamon)"; then
         NEEDS_REINSTALL+=("magic-lamp-cinnamon")
     fi
 fi
@@ -205,26 +224,63 @@ else
                 echo -e "   ${BLUE}→ Actualizando fuentes Apple...${NC}"
                 FONTS_DIR="$REAL_HOME/.local/share/fonts"
                 mkdir -p "$FONTS_DIR"
-                [ -d "$WORKDIR/SFWindows/SF Mono" ] && find "$WORKDIR/SFWindows/SF Mono" -type f \( -iname "*.ttf" -o -iname "*.otf" \) -exec cp {} "$FONTS_DIR/" \; 2>/dev/null
-                [ -d "$WORKDIR/SFWindows/SF Multilingual Extensions" ] && find "$WORKDIR/SFWindows/SF Multilingual Extensions" -type f \( -iname "*.ttf" -o -iname "*.otf" \) -exec cp {} "$FONTS_DIR/" \; 2>/dev/null
+                [ -d "$SRC_DIR/SFWindows/SF Mono" ] && find "$SRC_DIR/SFWindows/SF Mono" -type f \( -iname "*.ttf" -o -iname "*.otf" \) -exec cp {} "$FONTS_DIR/" \; 2>/dev/null
+                [ -d "$SRC_DIR/SFWindows/SF Multilingual Extensions" ] && find "$SRC_DIR/SFWindows/SF Multilingual Extensions" -type f \( -iname "*.ttf" -o -iname "*.otf" \) -exec cp {} "$FONTS_DIR/" \; 2>/dev/null
                 fc-cache -f "$FONTS_DIR" > /dev/null 2>&1
                 echo -e "   ${GREEN}✓ Fuentes actualizadas${NC}"
                 ;;
                 
             "gtk")
                 echo -e "   ${BLUE}→ Actualizando tema GTK MacTahoe...${NC}"
-                INSTALL_FLAGS="-c dark --silent-mode --round --darker"
-                [ "$IS_GNOME" = true ] && INSTALL_FLAGS="$INSTALL_FLAGS -l"
-                ( cd "$WORKDIR/MacTahoe-gtk-theme" && ./install.sh $INSTALL_FLAGS > /dev/null 2>&1 )
+                if [ "$IS_GNOME" = true ]; then
+                    ( cd "$SRC_DIR/MacTahoe-gtk-theme" && ./install.sh -d "$REAL_HOME/.themes" -c dark -c light -t default -a alt --round --shell -i apple -h smaller -sf -ns > /dev/null 2>&1 ) || true
+                    ( cd "$SRC_DIR/MacTahoe-gtk-theme" && ./install.sh -l -c dark -t default -a alt --round > /dev/null 2>&1 ) || true
+                else
+                    ( cd "$SRC_DIR/MacTahoe-gtk-theme" && ./install.sh -c dark --silent-mode --round --darker > /dev/null 2>&1 ) || true
+                fi
                 echo -e "   ${GREEN}✓ Tema GTK actualizado${NC}"
+                ;;
+                
+            "kvantum")
+                echo -e "   ${BLUE}→ Actualizando tema Kvantum MacTahoe...${NC}"
+                mkdir -p "$REAL_HOME/.config/Kvantum" /usr/share/Kvantum
+                if [ -d "$SRC_DIR/MacTahoe-kde/Kvantum" ]; then
+                    cp -ru "$SRC_DIR/MacTahoe-kde/Kvantum/"* "$REAL_HOME/.config/Kvantum/" 2>/dev/null || true
+                    sudo cp -ru "$SRC_DIR/MacTahoe-kde/Kvantum/"* /usr/share/Kvantum/ 2>/dev/null || true
+                fi
+                echo -e "   ${GREEN}✓ Tema Kvantum actualizado${NC}"
+                ;;
+                
+            "safari-ff")
+                echo -e "   ${BLUE}→ Actualizando Safari-Theme-for-Firefox...${NC}"
+                if [ -f "$SRC_DIR/Safari-Theme-for-Firefox/userChrome.css" ] && [ -d "$SRC_DIR/Safari-Theme-for-Firefox/lib" ]; then
+                    for pf in "$REAL_HOME/.mozilla/firefox/"*.default*; do
+                        [ -d "$pf" ] || continue
+                        mkdir -p "$pf/chrome"
+                        cp -f "$SRC_DIR/Safari-Theme-for-Firefox/userChrome.css" "$pf/chrome/userChrome.css"
+                        rm -rf "$pf/chrome/lib"
+                        cp -a "$SRC_DIR/Safari-Theme-for-Firefox/lib" "$pf/chrome/lib"
+                    done
+                fi
+                echo -e "   ${GREEN}✓ Safari-Theme-for-Firefox actualizado${NC}"
+                ;;
+                
+            "bigsur-sound")
+                echo -e "   ${BLUE}→ Actualizando sonidos Big Sur...${NC}"
+                _SND="$(find "$SRC_DIR/bigsur-sound" -type d -name "bigsur" | head -n 1 || true)"
+                if [ -n "$_SND" ]; then
+                    sudo cp -ru "$_SND" /usr/share/sounds/ 2>/dev/null || true
+                    rm -rf "$REAL_HOME/.local/share/sounds/bigsur" && cp -a "$_SND" "$REAL_HOME/.local/share/sounds/bigsur"
+                fi
+                echo -e "   ${GREEN}✓ Sonidos Big Sur actualizados${NC}"
                 ;;
                 
             "icons")
                 echo -e "   ${BLUE}→ Actualizando iconos y cursores MacTahoe...${NC}"
                 if [ -n "$ICON_BOLD_FLAG" ]; then
-                    ( cd "$WORKDIR/MacTahoe-icon-theme" && ./install.sh $ICON_BOLD_FLAG > /dev/null 2>&1 )
+                    ( cd "$SRC_DIR/MacTahoe-icon-theme" && ./install.sh $ICON_BOLD_FLAG > /dev/null 2>&1 )
                 else
-                    ( cd "$WORKDIR/MacTahoe-icon-theme" && ./install.sh > /dev/null 2>&1 )
+                    ( cd "$SRC_DIR/MacTahoe-icon-theme" && ./install.sh > /dev/null 2>&1 )
                 fi
                 echo -e "   ${GREEN}✓ Iconos y cursores actualizados${NC}"
                 ;;
@@ -232,9 +288,9 @@ else
             "wallpapers")
                 echo -e "   ${BLUE}→ Actualizando wallpapers...${NC}"
                 if [ "$IS_GNOME" = true ]; then
-                    ( cd "$WORKDIR/WhiteSur-wallpapers" && ./install-gnome-backgrounds.sh -t sonoma > /dev/null 2>&1 )
+                    ( cd "$SRC_DIR/WhiteSur-wallpapers" && ./install-gnome-backgrounds.sh -t sonoma > /dev/null 2>&1 )
                 else
-                    ( cd "$WORKDIR/WhiteSur-wallpapers" && ./install-wallpapers.sh -t sonoma -c dark > /dev/null 2>&1 )
+                    ( cd "$SRC_DIR/WhiteSur-wallpapers" && ./install-wallpapers.sh -t sonoma -c dark > /dev/null 2>&1 )
                 fi
                 echo -e "   ${GREEN}✓ Wallpapers actualizados${NC}"
                 ;;
@@ -242,7 +298,7 @@ else
             "rofi")
                 echo -e "   ${BLUE}→ Actualizando Rofi Spotlight...${NC}"
                 mkdir -p "$REAL_HOME/.local/share/rofi-spotlight" "$REAL_HOME/.local/share/rofi/themes"
-                cp -r "$WORKDIR/rofi-spotlight"/* "$REAL_HOME/.local/share/rofi-spotlight/" 2>/dev/null
+                cp -r "$SRC_DIR/rofi-spotlight"/* "$REAL_HOME/.local/share/rofi-spotlight/" 2>/dev/null
                 chmod +x "$REAL_HOME/.local/share/rofi-spotlight/rofi-spotlight.sh" "$REAL_HOME/.local/share/rofi-spotlight/web-search.py" 2>/dev/null
                 echo -e "   ${GREEN}✓ Rofi Spotlight actualizado${NC}"
                 ;;
@@ -250,7 +306,7 @@ else
             "plank")
                 echo -e "   ${BLUE}→ Actualizando temas de Plank...${NC}"
                 mkdir -p "$REAL_HOME/.local/share/plank/themes"
-                find "$WORKDIR/MacOS-Mojave-Plank-themes" -maxdepth 1 -type d \( -name "MacOS-*" -o -name "elementary-*" \) | while read -r theme_dir; do
+                find "$SRC_DIR/MacOS-Mojave-Plank-themes" -maxdepth 1 -type d \( -name "MacOS-*" -o -name "elementary-*" \) | while read -r theme_dir; do
                     [ -d "$theme_dir" ] && cp -r "$theme_dir" "$REAL_HOME/.local/share/plank/themes/"
                 done
                 echo -e "   ${GREEN}✓ Temas de Plank actualizados${NC}"
@@ -259,14 +315,14 @@ else
             "cinnamon-dynamic")
                 echo -e "   ${BLUE}→ Actualizando Cinnamon Dynamic Wallpaper...${NC}"
                 mkdir -p "$REAL_HOME/.local/share/cinnamon/extensions"
-                cp -r "$WORKDIR/cinnamon-dynamic-wallpaper/cinnamon-dynamic-wallpaper@TobiZog" "$REAL_HOME/.local/share/cinnamon/extensions/" 2>/dev/null
+                cp -r "$SRC_DIR/cinnamon-dynamic-wallpaper/cinnamon-dynamic-wallpaper@TobiZog" "$REAL_HOME/.local/share/cinnamon/extensions/" 2>/dev/null
                 echo -e "   ${GREEN}✓ Cinnamon Dynamic Wallpaper actualizado${NC}"
                 ;;
                 
             "magic-lamp-gnome")
                 echo -e "   ${BLUE}→ Actualizando Magic Lamp para GNOME...${NC}"
                 mkdir -p "$REAL_HOME/.local/share/gnome-shell/extensions"
-                EXT_MAGIC_LAMP=$(find "$WORKDIR/compiz-alike-magic-lamp-effect" -maxdepth 1 -type d -name "*magic-lamp*" | head -1)
+                EXT_MAGIC_LAMP=$(find "$SRC_DIR/compiz-alike-magic-lamp-effect" -maxdepth 1 -type d -name "*magic-lamp*" | head -1)
                 if [ -n "$EXT_MAGIC_LAMP" ]; then
                     cp -r "$EXT_MAGIC_LAMP" "$REAL_HOME/.local/share/gnome-shell/extensions/" 2>/dev/null
                     run_as_user gnome-extensions enable "$(basename "$EXT_MAGIC_LAMP")" 2>/dev/null || true
@@ -277,14 +333,14 @@ else
             "magic-lamp-cinnamon")
                 echo -e "   ${BLUE}→ Actualizando Magic Lamp para Cinnamon...${NC}"
                 mkdir -p "$REAL_HOME/.local/share/cinnamon/extensions"
-                ln -sf "$WORKDIR/CinnamonMagicLamp/CinnamonMagicLamp@klangman" "$REAL_HOME/.local/share/cinnamon/extensions/CinnamonMagicLamp@klangman" 2>/dev/null
+                ln -sf "$SRC_DIR/CinnamonMagicLamp/CinnamonMagicLamp@klangman" "$REAL_HOME/.local/share/cinnamon/extensions/CinnamonMagicLamp@klangman" 2>/dev/null
                 echo -e "   ${GREEN}✓ Magic Lamp (Cinnamon) actualizado${NC}"
                 ;;
                 
             "liquid-glass")
                 echo -e "   ${BLUE}→ Actualizando Liquid Glass...${NC}"
                 mkdir -p "$REAL_HOME/.local/share/gnome-shell/extensions"
-                cp -r "$WORKDIR/liquid-glass/liquid-glass@thinkingcoding1231.gmail.com" "$REAL_HOME/.local/share/gnome-shell/extensions/" 2>/dev/null
+                cp -r "$SRC_DIR/liquid-glass/liquid-glass@thinkingcoding1231.gmail.com" "$REAL_HOME/.local/share/gnome-shell/extensions/" 2>/dev/null
                 run_as_user gnome-extensions enable liquid-glass@thinkingcoding1231.gmail.com 2>/dev/null || true
                 echo -e "   ${GREEN}✓ Liquid Glass actualizado${NC}"
                 ;;
@@ -302,8 +358,8 @@ mkdir -p "$REAL_HOME/.local/share/applications"
 mkdir -p "$REAL_HOME/.local/share/icons/hicolor/256x256/apps"
 mkdir -p "$REAL_HOME/.local/bin"
 
-# 1. Safari (Firefox)
-if [ ! -f "$REAL_HOME/.local/share/applications/safari.desktop" ] || [ ! -f "$REAL_HOME/.local/share/icons/hicolor/256x256/apps/safari.svg" ]; then
+# 1. Safari (Firefox) — conservar overrides creados por gnome.sh
+if [ ! -f "$REAL_HOME/.local/share/applications/safari.desktop" ] && [ ! -f "$REAL_HOME/.local/share/applications/firefox.desktop" ]; then
     echo -e "   ${BLUE}→ Restaurando personalización de Safari...${NC}"
     ORIG_FF=""
     for path in "/usr/share/applications/firefox.desktop" "/usr/share/applications/firefox-esr.desktop" "/usr/share/applications/org.mozilla.firefox.desktop" "/var/lib/flatpak/exports/share/applications/org.mozilla.firefox.desktop"; do
@@ -443,8 +499,11 @@ echo ""
 # =============================================================================
 echo -e "${YELLOW}🔄 Sincronizando configuraciones del sistema...${NC}"
 
-# 1. Actualizar scripts auxiliares (Acerca de este Mac con función de actualización real)
+# 1. Actualizar scripts auxiliares solo si no existe el about-this-mac de gnome.sh
 ABOUT_SCRIPT="$REAL_HOME/.local/bin/about-this-mac.sh"
+if [ -x "$REAL_HOME/.local/bin/about-this-mac" ]; then
+    echo -e "   ${GREEN}✓ about-this-mac (gnome.sh) conservado${NC}"
+else
 mkdir -p "$REAL_HOME/.local/bin" 2>/dev/null || true
 cat > "$ABOUT_SCRIPT" << 'ABOUTEOF'
 #!/bin/bash
@@ -518,13 +577,17 @@ fi
 ABOUTEOF
 chmod +x "$ABOUT_SCRIPT"
 if [ -n "$SUDO_USER" ]; then
-    chown "$SUDO_USER:$SUDO_USER" "$ABOUT_SCRIPT" 2>/dev/null || true
+    chown "$SUDO_USER:$(id -gn "$SUDO_USER")" "$ABOUT_SCRIPT" 2>/dev/null || true
+fi
 fi
 
-# 2. Re-aplicar tamaño de cursor (32px) y fuentes
+# 2. Re-aplicar tamaño de cursor (24px en GNOME como gnome.sh), fuentes y reloj fijo a la derecha
 if [ "$IS_GNOME" = true ]; then
-    run_as_user gsettings set org.gnome.desktop.interface cursor-size 32 2>/dev/null || true
+    run_as_user gsettings set org.gnome.desktop.interface cursor-size 24 2>/dev/null || true
     run_as_user gsettings set org.gnome.desktop.interface font-name 'SF Pro Text 11' 2>/dev/null || true
+    run_as_user gsettings set org.gnome.desktop.interface clock-show-seconds false 2>/dev/null || true
+    run_as_user dconf write /org/gnome/shell/extensions/just-perfection/clock-menu-position 1 2>/dev/null || true
+    run_as_user dconf write /org/gnome/shell/extensions/just-perfection/clock-menu-position-offset 20 2>/dev/null || true
 elif [ "$IS_CINNAMON" = true ]; then
     run_as_user gsettings set org.cinnamon.desktop.interface cursor-size 32 2>/dev/null || true
     run_as_user gsettings set org.cinnamon.desktop.interface font-name 'SF Pro Text 11' 2>/dev/null || true
@@ -543,7 +606,7 @@ NEW_VERSION=$(date '+%Y-%m-%d')
 echo "$NEW_VERSION" > "$VERSION_FILE"
 
 if [ -n "$SUDO_USER" ]; then
-    chown -R "$SUDO_USER:$SUDO_USER" "$WORKDIR" 2>/dev/null || true
+    chown -R "$SUDO_USER:$(id -gn "$SUDO_USER")" "$WORKDIR" 2>/dev/null || true
 fi
 
 # Actualizar cachés finales
