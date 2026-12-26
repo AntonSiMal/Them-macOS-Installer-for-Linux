@@ -1,55 +1,82 @@
 #!/usr/bin/env bash
-# =============================================================================
-# MacFCE.sh - Instalador Definitivo macOS Tahoe para XFCE (Todo en uno - v4)
-# Corrige: Bug 'xfce4-panel -r' (fix_whiskermenu), D-Bus, y Fondo Negro XFCE
-# =============================================================================
+# ==============================================================================
+# xfce.sh — Instalador Definitivo macOS Tahoe para XFCE (X11 y Wayland)
+# Conserva: parche anti-crash 'xfce4-panel -r' (whiskermenu) y reparación de
+#           fondo negro en xfdesktop.
+# Integra: auditoría estricta, respaldos reversibles, repos persistentes en
+#          ~/.macos-theme-setup/sources/, MacTahoe + Kvantum (Qt5/Qt6),
+#          iconos reales validados, apps dinámicas (GitHub API + jq + Flathub),
+#          Firefox limpio + Safari-Theme, fusuma.service, about-this-mac seguro,
+#          customize-mactahoe, hostname opt-in y desinstalador propio.
+# ==============================================================================
 
+set -u
+set -o pipefail
+
+# ----------------------------- Colores y logs ---------------------------------
+RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
-RED='\033[0;31m'
-CYAN='\033[0;36m'
 BLUE='\033[0;34m'
+CYAN='\033[0;36m'
 NC='\033[0m'
 
-# 1. Detectar el usuario real
-if [ -n "${SUDO_USER:-}" ]; then
-    REAL_USER="$SUDO_USER"
-    REAL_HOME=$(getent passwd "$SUDO_USER" | cut -d: -f6)
-    REAL_UID=$(id -u "$SUDO_USER")
-    REAL_GID=$(id -g "$SUDO_USER")
+log_info()  { printf "${BLUE}[INFO]${NC} %s\n" "$*"; }
+log_ok()    { printf "${GREEN}[OK]${NC} %s\n" "$*"; }
+log_warn()  { printf "${YELLOW}[AVISO]${NC} %s\n" "$*"; }
+log_err()   { printf "${RED}[ERROR]${NC} %s\n" "$*" >&2; }
+
+# ----------------------- Detección de usuario real ----------------------------
+if [[ "${EUID}" -eq 0 && -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+    REAL_USER="${SUDO_USER}"
 else
-    REAL_USER="${USER:-$(whoami)}"
-    REAL_HOME="$HOME"
-    REAL_UID=$(id -u)
-    REAL_GID=$(id -g)
+    REAL_USER="$(id -un)"
 fi
+REAL_HOME="$(getent passwd "${REAL_USER}" | cut -d: -f6)"
+if [[ -z "${REAL_HOME}" || ! -d "${REAL_HOME}" ]]; then
+    log_err "No se pudo determinar el directorio HOME para ${REAL_USER}."
+    exit 1
+fi
+REAL_UID="$(id -u "${REAL_USER}")"
+REAL_GID="$(id -g "${REAL_USER}")"
 
-WORKDIR="$REAL_HOME/.macos-theme-setup"
-mkdir -p "$WORKDIR"
+WORKDIR="${REAL_HOME}/.macos-theme-setup"
+SRC_DIR="${WORKDIR}/sources"
+BACKUP_STAMP="$(date +%Y%m%d_%H%M%S)"
+BACKUP_DIR="${WORKDIR}/backups/${BACKUP_STAMP}"
+LOG_FILE="${WORKDIR}/install_${BACKUP_STAMP}.log"
+mkdir -p "${SRC_DIR}" "${BACKUP_DIR}"
+chown -R "${REAL_USER}:${REAL_GID}" "${WORKDIR}" 2>/dev/null || true
 
-# 2. Capturar DBUS_SESSION_BUS_ADDRESS y DISPLAY reales del proceso de XFCE
+# Captura real de D-Bus / DISPLAY / Wayland desde la sesión XFCE (soporta sudo)
 XFCE_PID=""
 for proc in xfce4-session xfsettingsd xfce4-panel Thunar xfdesktop; do
-    XFCE_PID=$(pgrep -u "$REAL_USER" "$proc" 2>/dev/null | head -n 1 || true)
-    [ -n "$XFCE_PID" ] && break
+    XFCE_PID="$(pgrep -u "${REAL_USER}" -x "${proc}" 2>/dev/null | head -n 1 || true)"
+    [[ -n "${XFCE_PID}" ]] && break
 done
-
-if [ -n "$XFCE_PID" ] && [ -r "/proc/$XFCE_PID/environ" ]; then
-    REAL_DBUS=$(tr '\0' '\n' < "/proc/$XFCE_PID/environ" | grep '^DBUS_SESSION_BUS_ADDRESS=' | cut -d= -f2- || true)
-    REAL_DISPLAY=$(tr '\0' '\n' < "/proc/$XFCE_PID/environ" | grep '^DISPLAY=' | cut -d= -f2- || true)
+if [[ -n "${XFCE_PID}" && -r "/proc/${XFCE_PID}/environ" ]]; then
+    REAL_DBUS="$(tr '\0' '\n' < "/proc/${XFCE_PID}/environ" | grep '^DBUS_SESSION_BUS_ADDRESS=' | cut -d= -f2- || true)"
+    REAL_DISPLAY="$(tr '\0' '\n' < "/proc/${XFCE_PID}/environ" | grep '^DISPLAY=' | cut -d= -f2- || true)"
+    REAL_WAYLAND="$(tr '\0' '\n' < "/proc/${XFCE_PID}/environ" | grep '^WAYLAND_DISPLAY=' | cut -d= -f2- || true)"
 fi
-REAL_DBUS="${REAL_DBUS:-unix:path=/run/user/$REAL_UID/bus}"
+REAL_DBUS="${REAL_DBUS:-unix:path=/run/user/${REAL_UID}/bus}"
 REAL_DISPLAY="${REAL_DISPLAY:-${DISPLAY:-:0}}"
+REAL_WAYLAND="${REAL_WAYLAND:-${WAYLAND_DISPLAY:-}}"
+export XDG_RUNTIME_DIR="/run/user/${REAL_UID}"
+export DBUS_SESSION_BUS_ADDRESS="${REAL_DBUS}"
+export DISPLAY="${REAL_DISPLAY}"
+export WAYLAND_DISPLAY="${REAL_WAYLAND}"
 
 run_as_user() {
-    if [ "$(id -u)" -eq 0 ]; then
-        sudo -u "$REAL_USER" env \
-            HOME="$REAL_HOME" \
-            USER="$REAL_USER" \
-            LOGNAME="$REAL_USER" \
-            DISPLAY="$REAL_DISPLAY" \
-            DBUS_SESSION_BUS_ADDRESS="$REAL_DBUS" \
-            XDG_RUNTIME_DIR="/run/user/$REAL_UID" \
+    if [[ "${EUID}" -eq 0 && "${REAL_USER}" != "root" ]]; then
+        sudo -u "${REAL_USER}" -H env \
+            HOME="${REAL_HOME}" \
+            USER="${REAL_USER}" \
+            LOGNAME="${REAL_USER}" \
+            DISPLAY="${REAL_DISPLAY}" \
+            WAYLAND_DISPLAY="${REAL_WAYLAND}" \
+            DBUS_SESSION_BUS_ADDRESS="${REAL_DBUS}" \
+            XDG_RUNTIME_DIR="/run/user/${REAL_UID}" \
             XDG_CURRENT_DESKTOP="XFCE" \
             DESKTOP_SESSION="xfce" \
             "$@"
@@ -58,96 +85,325 @@ run_as_user() {
     fi
 }
 
-xfconf_set() {
-    local channel="$1"
-    local prop="$2"
-    local type="$3"
-    local val="$4"
-    run_as_user xfconf-query -c "$channel" -p "$prop" -s "$val" 2>/dev/null || \
-    run_as_user xfconf-query -c "$channel" -p "$prop" -n -t "$type" -s "$val" 2>/dev/null || true
+run_root() {
+    if [[ "${EUID}" -eq 0 ]]; then
+        "$@"
+    else
+        sudo "$@"
+    fi
 }
 
-clear
-echo -e "${CYAN}╔══════════════════════════════════════════════════════════════════╗${NC}"
-echo -e "${CYAN}║       🍏 Instalador Definitivo macOS Tahoe para XFCE (v4)        ║${NC}"
-echo -e "${CYAN}╚══════════════════════════════════════════════════════════════════╝${NC}"
-echo -e "${BLUE}   👤 Usuario: $REAL_USER | DISPLAY: $REAL_DISPLAY${NC}"
-echo -e "${BLUE}   🔌 D-Bus: $REAL_DBUS${NC}"
+xfconf_set() {
+    local channel="$1" prop="$2" type="$3" val="$4"
+    run_as_user xfconf-query -c "${channel}" -p "${prop}" -s "${val}" 2>/dev/null || \
+    run_as_user xfconf-query -c "${channel}" -p "${prop}" -n -t "${type}" -s "${val}" 2>/dev/null || true
+}
 
-# =============================================================================
-# PASO 0: ESTRUCTURA DE DIRECTORIOS Y DESBLOQUEO DE PERMISOS XFCONF
-# =============================================================================
-echo -e "\n${YELLOW}🔐 [0/12] Preparando directorios y desbloqueando permisos de XFCE...${NC}"
+wait_for_apt() {
+    local waited=0
+    while fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || \
+          fuser /var/lib/apt/lists/lock >/dev/null 2>&1 || \
+          fuser /var/cache/apt/archives/lock >/dev/null 2>&1; do
+        [[ "${waited}" -eq 0 ]] && log_info "Esperando a que se libere apt/dpkg..."
+        sleep 2
+        waited=$((waited + 2))
+        if [[ "${waited}" -ge 120 ]]; then
+            log_warn "Tiempo de espera agotado para apt/dpkg; continuando."
+            break
+        fi
+    done
+}
 
-mkdir -p "$REAL_HOME/.local/share/applications"
-mkdir -p "$REAL_HOME/.local/share/icons/hicolor/256x256/apps"
-mkdir -p "$REAL_HOME/.local/share/icons/hicolor/scalable/apps"
-mkdir -p "$REAL_HOME/.local/share/fonts"
-mkdir -p "$REAL_HOME/.local/share/sounds"
-mkdir -p "$REAL_HOME/.local/share/plank/themes"
-mkdir -p "$REAL_HOME/.local/bin"
-mkdir -p "$REAL_HOME/.themes"
-mkdir -p "$REAL_HOME/.icons"
-mkdir -p "$REAL_HOME/.config/rofi"
-mkdir -p "$REAL_HOME/.config/autostart"
-mkdir -p "$REAL_HOME/.config/systemd/user"
-mkdir -p "$REAL_HOME/.config/gtk-3.0"
-mkdir -p "$REAL_HOME/.config/xfce4/xfconf/xfce-perchannel-xml"
-sudo mkdir -p /usr/share/themes /usr/share/icons /usr/share/sounds /usr/share/backgrounds/macos-dynamic /usr/share/xfce4/backdrops /usr/share/backgrounds/xfce
+preserve_or_write() {
+    local target="$1"
+    shift
+    local content="$*"
+    if [[ -e "${target}" && -s "${target}" ]]; then
+        log_warn "Conservando archivo existente: ${target}"
+        return 0
+    fi
+    mkdir -p "$(dirname "${target}")"
+    printf "%s\n" "${content}" > "${target}"
+    chown "${REAL_USER}:${REAL_GID}" "${target}" 2>/dev/null || true
+    log_ok "Creado: ${target}"
+}
 
-sudo chown -R "$REAL_USER:$REAL_GID" "$REAL_HOME/.local" "$REAL_HOME/.config" "$REAL_HOME/.cache" "$REAL_HOME/.themes" "$REAL_HOME/.icons" "$WORKDIR" 2>/dev/null || true
-chmod -R u+rwX "$REAL_HOME/.config/xfce4" "$REAL_HOME/.local" 2>/dev/null || true
-echo -e "${GREEN}   ✓ Directorios y permisos de configuración desbloqueados${NC}"
+write_managed_file() {
+    local target="$1"
+    shift
+    local content="$*"
+    if [[ -e "${target}" ]]; then
+        local rel="${target#"${REAL_HOME}"/}"
+        mkdir -p "${BACKUP_DIR}/replaced/$(dirname "${rel}")"
+        cp -a "${target}" "${BACKUP_DIR}/replaced/${rel}" 2>/dev/null || true
+    fi
+    mkdir -p "$(dirname "${target}")"
+    printf "%s\n" "${content}" > "${target}"
+    chown "${REAL_USER}:${REAL_GID}" "${target}" 2>/dev/null || true
+    log_ok "Actualizado: ${target}"
+}
 
-# =============================================================================
-# PASO 1: DEPENDENCIAS DEL SISTEMA
-# =============================================================================
-echo -e "\n${YELLOW}📦 [1/12] Instalando dependencias necesarias...${NC}"
+append_line_if_missing() {
+    local file="$1" match="$2" line="$3"
+    mkdir -p "$(dirname "${file}")"
+    touch "${file}"
+    if ! grep -Fq "${match}" "${file}" 2>/dev/null; then
+        printf "%s\n" "${line}" >> "${file}"
+    fi
+    chown "${REAL_USER}:${REAL_GID}" "${file}" 2>/dev/null || true
+}
 
-sudo apt-get update -qq 2>/dev/null || true
+clone_or_update() {
+    local repo_url="$1" dest="$2"
+    local name
+    name="$(basename "${dest}")"
+    if [[ -d "${dest}/.git" ]]; then
+        log_info "Actualizando ${name}..."
+        run_as_user git -C "${dest}" pull --ff-only >/dev/null 2>&1 || \
+            log_warn "No se pudo actualizar ${name}; usando copia local."
+    else
+        log_info "Clonando ${name}..."
+        if ! run_as_user git clone --depth=1 "${repo_url}" "${dest}" >/dev/null 2>&1; then
+            log_warn "Fallo al clonar ${repo_url}"
+            return 1
+        fi
+    fi
+    return 0
+}
 
-PKGS=(
-    wget curl git unzip sassc libglib2.0-dev-bin libxml2-utils
-    gtk2-engines-murrine gtk2-engines-pixbuf libgdk-pixbuf2.0-dev
-    wmctrl xdotool x11-utils xinput libinput-tools ruby
-    rofi plank qt5ct dconf-cli plymouth plymouth-themes ufw flatpak
-    python3 python3-gi gir1.2-gtk-3.0 libnotify-bin
-    alsa-utils pulseaudio-utils sox libcanberra-gtk-module libcanberra-gtk3-module
-    xfce4-whiskermenu-plugin xfce4-pulseaudio-plugin xfce4-notifyd light-locker xfce4-terminal
-)
+fetch_latest_github_asset() {
+    local repo="$1" pattern="$2" out_file="$3"
+    local api_url="https://api.github.com/repos/${repo}/releases/latest"
+    local json download_url
+    json="$(curl -fsSL -H "User-Agent: MacXFCE-Installer/1.0" "${api_url}" || true)"
+    [[ -z "${json}" ]] && return 1
+    if command -v jq >/dev/null 2>&1; then
+        download_url="$(printf '%s' "${json}" | jq -r --arg pat "${pattern}" '
+            (.assets // [])[]?.browser_download_url | select(test($pat))
+        ' 2>/dev/null | head -n 1 || true)"
+    else
+        download_url="$(printf '%s' "${json}" \
+            | grep -Eo '"browser_download_url":[[:space:]]*"[^"]+"' \
+            | cut -d'"' -f4 | grep -E "${pattern}" | head -n 1 || true)"
+    fi
+    [[ -z "${download_url}" ]] && return 1
+    curl -fsSL -L -A "MacXFCE-Installer/1.0" "${download_url}" -o "${out_file}"
+}
 
-for pkg in "${PKGS[@]}"; do
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$pkg" >/dev/null 2>&1 || true
+download_valid_icon() {
+    local base_out="$1"
+    shift
+    local url clean_url ext tmp first_bytes
+    for url in "$@"; do
+        clean_url="${url%%\?*}"
+        ext="${clean_url##*.}"
+        ext="${ext,,}"
+        case "${ext}" in svg|png) ;; *) ext="svg" ;; esac
+        tmp="${base_out}.tmp.${ext}"
+        if curl -fsSL -L --max-time 20 -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36" "${url}" -o "${tmp}" 2>/dev/null && [[ -s "${tmp}" ]]; then
+            if [[ "${ext}" == "svg" ]]; then
+                if grep -qiE '<svg|<\?xml' "${tmp}"; then
+                    mv -f "${tmp}" "${base_out}.svg"
+                    echo "${base_out}.svg"
+                    return 0
+                fi
+            else
+                first_bytes="$(od -An -tx1 -N4 "${tmp}" 2>/dev/null | tr -d ' \n')"
+                if [[ "${first_bytes}" == "89504e47" ]]; then
+                    mv -f "${tmp}" "${base_out}.png"
+                    echo "${base_out}.png"
+                    return 0
+                fi
+            fi
+        fi
+        rm -f "${tmp}"
+    done
+    return 1
+}
+
+# --------------------------- Opciones CLI -------------------------------------
+INSTALL_PLYMOUTH=true
+INSTALL_APPS=true
+ENABLE_DYNAMIC_HD=false
+SET_HOSTNAME=false
+KEEP_FIREFOX=false
+
+for arg in "$@"; do
+    case "${arg}" in
+        --no-plymouth)  INSTALL_PLYMOUTH=false ;;
+        --no-apps)      INSTALL_APPS=false ;;
+        --dynamic-hd)   ENABLE_DYNAMIC_HD=true ;;
+        --set-hostname) SET_HOSTNAME=true ;;
+        --keep-firefox) KEEP_FIREFOX=true ;;
+        -h|--help)
+            cat <<EOF
+Uso: ./xfce.sh [opciones]
+  --no-plymouth   Omite la instalación del tema de arranque Plymouth
+  --no-apps       Omite LocalSend, Zuno (Apple Music), IPTVnator (Apple TV) y ONLYOFFICE
+  --dynamic-hd    Clona saint-13/Linux_Dynamic_Wallpapers adicional
+  --set-hostname  Cambia el hostname del equipo a MacBook-Neo (opt-in)
+  --keep-firefox  Conserva el Firefox actual (sin desinstalación previa) y solo aplica el tema Safari
+EOF
+            exit 0
+            ;;
+    esac
 done
 
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libfuse2 >/dev/null 2>&1 || \
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libfuse2t64 >/dev/null 2>&1 || true
+exec > >(tee -a "${LOG_FILE}") 2>&1
 
-sudo flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
-echo -e "${GREEN}   ✓ Dependencias instaladas${NC}"
+printf "${CYAN}╔══════════════════════════════════════════════════════════════════╗${NC}\n"
+printf "${CYAN}║         🍏 MacXFCE Unificado — macOS Tahoe Edition               ║${NC}\n"
+printf "${CYAN}╚══════════════════════════════════════════════════════════════════╝${NC}\n"
+log_info "Usuario: ${REAL_USER} (UID: ${REAL_UID}) | DISPLAY: ${REAL_DISPLAY}"
 
-# =============================================================================
-# PASO 2: FUENTES APPLE Y FONTCONFIG
-# =============================================================================
-echo -e "\n${YELLOW}🔤 [2/12] Instalando fuentes Apple (SF Pro, SF Mono, New York)...${NC}"
+# ==============================================================================
+# FASE 1: AUDITORÍA DE COMPATIBILIDAD
+# ==============================================================================
+log_info "=== [1/13] Auditoría de compatibilidad ==="
 
+ARCH="$(uname -m)"
+if [[ "${ARCH}" != "x86_64" ]]; then
+    log_err "Arquitectura no soportada: ${ARCH} (se requiere x86_64)."
+    exit 1
+fi
+if ! command -v apt >/dev/null 2>&1 || ! command -v dpkg >/dev/null 2>&1; then
+    log_err "Se requiere un sistema basado en Debian/Ubuntu/Linux Mint con apt y dpkg."
+    exit 1
+fi
+if ! command -v xfce4-session >/dev/null 2>&1; then
+    log_err "XFCE no detectado."
+    exit 1
+fi
+if ! curl -s --head --max-time 8 https://github.com >/dev/null 2>&1; then
+    log_err "Sin conexión a internet (no se pudo contactar a GitHub)."
+    exit 1
+fi
+
+SESSION_TYPE="${XDG_SESSION_TYPE:-unknown}"
+if [[ "${SESSION_TYPE}" == "unknown" || -z "${SESSION_TYPE}" ]]; then
+    [[ -n "${REAL_WAYLAND}" ]] && SESSION_TYPE="wayland" || SESSION_TYPE="x11"
+fi
+AVAIL_MB="$(df -Pm "${REAL_HOME}" 2>/dev/null | awk 'NR==2 {print $4}')"
+log_ok "XFCE | ${ARCH} | Sesión: ${SESSION_TYPE} | Libre: ${AVAIL_MB:-OK} MB"
+
+if [[ "${SESSION_TYPE}" == "wayland" ]]; then
+    log_warn "Sesión Wayland experimental detectada en XFCE: Plank, xdotool, wmctrl, xkill y fusuma requieren X11."
+fi
+
+# ==============================================================================
+# FASE 2: RESPALDO COMPLETO Y DIRECTORIOS
+# ==============================================================================
+log_info "=== [2/13] Creando respaldo completo en ${BACKUP_DIR} ==="
+
+run_as_user dconf dump / > "${BACKUP_DIR}/dconf-full.ini" 2>/dev/null || true
+for d in xfce4/xfconf/xfce-perchannel-xml xfce4/panel xfce4/terminal gtk-2.0 gtk-3.0 gtk-4.0 rofi fusuma fontconfig Kvantum qt5ct qt6ct; do
+    if [[ -d "${REAL_HOME}/.config/${d}" ]]; then
+        mkdir -p "${BACKUP_DIR}/config-$(dirname "${d}")"
+        cp -a "${REAL_HOME}/.config/${d}" "${BACKUP_DIR}/config-${d}" 2>/dev/null || true
+    fi
+done
+[[ -f "${REAL_HOME}/.gtkrc-2.0" ]] && cp -a "${REAL_HOME}/.gtkrc-2.0" "${BACKUP_DIR}/gtkrc-2.0" 2>/dev/null || true
+for sysf in /etc/hostname /etc/hosts /etc/environment; do
+    [[ -f "${sysf}" ]] && cp -a "${sysf}" "${BACKUP_DIR}/$(basename "${sysf}").bak" 2>/dev/null || true
+done
+
+cat > "${BACKUP_DIR}/restore.sh" <<'EOF'
+#!/usr/bin/env bash
+set -e
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+echo "Restaurando configuración XFCE desde ${DIR}..."
+[[ -f "${DIR}/dconf-full.ini" ]] && dconf load / < "${DIR}/dconf-full.ini"
+for d in xfce4/xfconf/xfce-perchannel-xml xfce4/panel xfce4/terminal gtk-2.0 gtk-3.0 gtk-4.0 rofi fusuma fontconfig Kvantum qt5ct qt6ct; do
+    if [[ -d "${DIR}/config-${d}" ]]; then
+        rm -rf "${HOME}/.config/${d}"
+        mkdir -p "$(dirname "${HOME}/.config/${d}")"
+        cp -a "${DIR}/config-${d}" "${HOME}/.config/${d}"
+    fi
+done
+[[ -f "${DIR}/gtkrc-2.0" ]] && cp -a "${DIR}/gtkrc-2.0" "${HOME}/.gtkrc-2.0"
+echo "Restauración completada. Cierra y vuelve a iniciar sesión para aplicar todos los cambios."
+EOF
+chmod +x "${BACKUP_DIR}/restore.sh"
+
+mkdir -p "${REAL_HOME}/.local/share/applications" \
+         "${REAL_HOME}/.local/share/icons/hicolor/256x256/apps" \
+         "${REAL_HOME}/.local/share/icons/hicolor/scalable/apps" \
+         "${REAL_HOME}/.local/share/fonts" \
+         "${REAL_HOME}/.local/share/sounds" \
+         "${REAL_HOME}/.local/share/plank/themes" \
+         "${REAL_HOME}/.local/share/backgrounds/WhiteSur" \
+         "${REAL_HOME}/.local/share/backgrounds/Mojave-Dynamic" \
+         "${REAL_HOME}/.local/bin" \
+         "${REAL_HOME}/.themes" "${REAL_HOME}/.icons" \
+         "${REAL_HOME}/.config/rofi" "${REAL_HOME}/.config/autostart" \
+         "${REAL_HOME}/.config/systemd/user" \
+         "${REAL_HOME}/.config/gtk-3.0" "${REAL_HOME}/.config/fusuma" \
+         "${REAL_HOME}/.config/iptvnator" "${REAL_HOME}/.config/fontconfig" \
+         "${REAL_HOME}/.config/Kvantum" "${REAL_HOME}/.config/qt5ct" "${REAL_HOME}/.config/qt6ct" \
+         "${REAL_HOME}/.config/xfce4/panel" "${REAL_HOME}/.config/xfce4/terminal"
+run_root mkdir -p /usr/share/themes /usr/share/icons /usr/share/sounds \
+                  /usr/share/backgrounds/macos-dynamic /usr/share/xfce4/backdrops \
+                  /usr/share/backgrounds/xfce /usr/share/backgrounds/Dynamic_Wallpapers \
+                  /usr/share/pixmaps /usr/share/Kvantum /usr/share/plank/themes
+
+# ==============================================================================
+# FASE 3: DEPENDENCIAS DEL SISTEMA
+# ==============================================================================
+log_info "=== [3/13] Instalando dependencias del sistema ==="
+wait_for_apt
+run_root apt-get update -qq 2>/dev/null || true
+
+PKGS=(
+    wget curl git unzip jq sassc libglib2.0-dev-bin libxml2-utils
+    gtk2-engines-murrine gtk2-engines-pixbuf libgdk-pixbuf2.0-dev imagemagick
+    wmctrl xdotool x11-utils xinput libinput-tools ruby ruby-dev
+    rofi fd-find gnome-sushi dconf-cli plymouth plymouth-themes ufw flatpak
+    qt5ct qt6ct qt5-style-kvantum qt6-style-kvantum qt5-style-plugins
+    python3 python3-gi gir1.2-gtk-3.0 libnotify-bin
+    alsa-utils pulseaudio-utils sox libcanberra-gtk-module libcanberra-gtk3-module
+    mpv gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+    gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
+    xfce4-whiskermenu-plugin xfce4-pulseaudio-plugin xfce4-notifyd light-locker xfce4-terminal
+)
+[[ "${SESSION_TYPE}" != "wayland" ]] && PKGS+=(plank)
+
+wait_for_apt
+DEBIAN_FRONTEND=noninteractive run_root apt-get install -y -qq "${PKGS[@]}" >/dev/null 2>&1 || \
+    log_warn "Algunos paquetes opcionales no se instalaron en bloque; continuando."
+wait_for_apt
+DEBIAN_FRONTEND=noninteractive run_root apt-get install -y -qq libfuse2 >/dev/null 2>&1 || \
+DEBIAN_FRONTEND=noninteractive run_root apt-get install -y -qq libfuse2t64 >/dev/null 2>&1 || true
+
+# Opcional: Menú Global nativo de XFCE si está en los repos
+DEBIAN_FRONTEND=noninteractive run_root apt-get install -y -qq xfce4-appmenu-plugin >/dev/null 2>&1 || true
+
+run_root flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo 2>/dev/null || true
+log_ok "Dependencias instaladas."
+
+# ==============================================================================
+# FASE 4: FUENTES APPLE Y FONTCONFIG
+# ==============================================================================
+log_info "=== [4/13] Instalando fuentes Apple (SF Pro, SF Mono, New York) ==="
 FONT_DIR="/usr/share/fonts/truetype/apple-fonts"
-sudo mkdir -p "$FONT_DIR"
+run_root mkdir -p "${FONT_DIR}"
 
-if [ -z "$(ls -A "$FONT_DIR" 2>/dev/null)" ]; then
-    rm -rf /tmp/sf-fonts
-    git clone --depth=1 https://github.com/bradleyhodges/SFWindows.git /tmp/sf-fonts 2>/dev/null || \
-    git clone --depth=1 https://github.com/sahibjotsaggu/San-Francisco-Pro-Fonts.git /tmp/sf-fonts 2>/dev/null || true
-    if [ -d "/tmp/sf-fonts" ]; then
-        sudo find /tmp/sf-fonts -type f \( -iname "*.ttf" -o -iname "*.otf" \) -exec cp {} "$FONT_DIR/" \; 2>/dev/null || true
-        sudo cp "$FONT_DIR"/* "$REAL_HOME/.local/share/fonts/" 2>/dev/null || true
-        rm -rf /tmp/sf-fonts
+SF_OK=true
+for pair in \
+    "SF-Pro.ttf|https://github.com/bradleyhodges/SFWindows/raw/refs/heads/main/SF%20Pro/SF-Pro.ttf" \
+    "SF-Compact.ttf|https://github.com/bradleyhodges/SFWindows/raw/refs/heads/main/SF%20Compact/SF-Compact.ttf" \
+    "NewYork.ttf|https://github.com/bradleyhodges/SFWindows/raw/refs/heads/main/New%20York/NewYork.ttf"; do
+    fname="${pair%%|*}"
+    furl="${pair#*|}"
+    [[ ! -s "${FONT_DIR}/${fname}" ]] && { run_root curl -fsSL -L -A "MacXFCE-Installer/1.0" "${furl}" -o "${FONT_DIR}/${fname}" || SF_OK=false; }
+done
+if [[ "${SF_OK}" != "true" ]]; then
+    if clone_or_update "https://github.com/bradleyhodges/SFWindows.git" "${SRC_DIR}/SFWindows" || \
+       clone_or_update "https://github.com/sahibjotsaggu/San-Francisco-Pro-Fonts.git" "${SRC_DIR}/SFWindows"; then
+        run_root find "${SRC_DIR}/SFWindows" -type f \( -iname "*.ttf" -o -iname "*.otf" \) -exec cp -u {} "${FONT_DIR}/" \; 2>/dev/null || true
     fi
 fi
 
-mkdir -p "$REAL_HOME/.config/fontconfig"
-cat > "$REAL_HOME/.config/fontconfig/fonts.conf" << 'EOF'
-<?xml version="1.0"?>
+write_managed_file "${REAL_HOME}/.config/fontconfig/fonts.conf" '<?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
 <fontconfig>
   <match target="font">
@@ -157,365 +413,517 @@ cat > "$REAL_HOME/.config/fontconfig/fonts.conf" << 'EOF'
     <edit name="rgba" mode="assign"><const>rgb</const></edit>
     <edit name="lcdfilter" mode="assign"><const>lcddefault</const></edit>
   </match>
-</fontconfig>
-EOF
+</fontconfig>'
 
-sudo fc-cache -f >/dev/null 2>&1 || true
-
+run_root fc-cache -f >/dev/null 2>&1 || true
 xfconf_set "xsettings" "/Gtk/FontName" "string" "SF Pro Text 10"
 xfconf_set "xsettings" "/Gtk/MonospaceFontName" "string" "SF Mono Regular 11"
 xfconf_set "xfwm4" "/general/title_font" "string" "SF Pro Text Bold 10"
+log_ok "Fuentes Apple activadas."
 
-echo -e "${GREEN}   ✓ Fuentes Apple instaladas y activadas${NC}"
+# ==============================================================================
+# FASE 5: TEMA MACTAHOE GTK, ICONOS, CURSORES Y KVANTUM (PARCHE WHISKERMENU)
+# ==============================================================================
+log_info "=== [5/13] Instalando MacTahoe GTK, Iconos, Cursores y Kvantum ==="
 
-# =============================================================================
-# PASO 3: TEMA GTK, ICONOS Y CURSORES (CON PARCHE ANTI-CRASH DE WHISKERMENU)
-# =============================================================================
-echo -e "\n${YELLOW}🎨 [3/12] Instalando Tema GTK MacTahoe, Iconos y Cursores...${NC}"
-
-# 3.1 Tema GTK
-echo -e "${BLUE}   ⬇️  Descargando y compilando MacTahoe GTK Theme...${NC}"
-rm -rf /tmp/macos-gtk-theme
-git clone --depth=1 https://github.com/vinceliuice/MacTahoe-gtk-theme.git /tmp/macos-gtk-theme 2>/dev/null || \
-git clone --depth=1 https://github.com/vinceliuice/WhiteSur-gtk-theme.git /tmp/macos-gtk-theme 2>/dev/null || true
-
-if [ -d "/tmp/macos-gtk-theme" ]; then
-    # PARCHE CRÍTICO: Evitar que fix_whiskermenu en lib-install.sh haga crash al llamar a 'xfce4-panel -r'
-    find /tmp/macos-gtk-theme -type f -name "*.sh" -exec sed -i 's/xfce4-panel -r/true/g' {} + 2>/dev/null || true
-    chown -R "$REAL_USER:$REAL_GID" /tmp/macos-gtk-theme
-
-    run_as_user bash -c "cd /tmp/macos-gtk-theme && ./install.sh -d '$REAL_HOME/.themes' -c dark -c light" || true
-    sudo cp -r "$REAL_HOME/.themes"/* /usr/share/themes/ 2>/dev/null || true
-    rm -rf /tmp/macos-gtk-theme
+if clone_or_update "https://github.com/vinceliuice/MacTahoe-gtk-theme.git" "${SRC_DIR}/MacTahoe-gtk-theme" || \
+   clone_or_update "https://github.com/vinceliuice/WhiteSur-gtk-theme.git" "${SRC_DIR}/MacTahoe-gtk-theme"; then
+    (
+        cd "${SRC_DIR}/MacTahoe-gtk-theme"
+        # PARCHE CRÍTICO: Evitar crash de fix_whiskermenu al llamar a 'xfce4-panel -r'
+        find . -type f -name "*.sh" -exec sed -i 's/xfce4-panel -r/true/g' {} + 2>/dev/null || true
+        run_as_user bash ./install.sh -d "${REAL_HOME}/.themes" -c dark -c light >/dev/null 2>&1 || true
+        run_root cp -ru "${REAL_HOME}/.themes"/* /usr/share/themes/ 2>/dev/null || true
+    )
 fi
 
 GTK_THEME_DARK="MacTahoe-Dark"
 GTK_THEME_LIGHT="MacTahoe-Light"
 for t in "MacTahoe-Dark" "MacTahoe-dark" "WhiteSur-Dark" "WhiteSur-dark"; do
-    if [ -d "$REAL_HOME/.themes/$t" ] || [ -d "/usr/share/themes/$t" ]; then
-        GTK_THEME_DARK="$t"
-        break
-    fi
+    [[ -d "${REAL_HOME}/.themes/${t}" || -d "/usr/share/themes/${t}" ]] && { GTK_THEME_DARK="${t}"; break; }
 done
 for t in "MacTahoe-Light" "MacTahoe-light" "WhiteSur-Light" "WhiteSur-light"; do
-    if [ -d "$REAL_HOME/.themes/$t" ] || [ -d "/usr/share/themes/$t" ]; then
-        GTK_THEME_LIGHT="$t"
-        break
-    fi
+    [[ -d "${REAL_HOME}/.themes/${t}" || -d "/usr/share/themes/${t}" ]] && { GTK_THEME_LIGHT="${t}"; break; }
 done
 
-# 3.2 Tema de Iconos
-echo -e "${BLUE}   ⬇️  Descargando e instalando MacTahoe Icon Theme...${NC}"
-rm -rf /tmp/macos-icon-theme
-git clone --depth=1 https://github.com/vinceliuice/MacTahoe-icon-theme.git /tmp/macos-icon-theme 2>/dev/null || \
-git clone --depth=1 https://github.com/vinceliuice/WhiteSur-icon-theme.git /tmp/macos-icon-theme 2>/dev/null || true
-
-if [ -d "/tmp/macos-icon-theme" ]; then
-    chown -R "$REAL_USER:$REAL_GID" /tmp/macos-icon-theme
-    run_as_user bash -c "cd /tmp/macos-icon-theme && ./install.sh -d '$REAL_HOME/.icons'" || true
-    sudo cp -r "$REAL_HOME/.icons"/* /usr/share/icons/ 2>/dev/null || true
-    rm -rf /tmp/macos-icon-theme
+if clone_or_update "https://github.com/vinceliuice/MacTahoe-icon-theme.git" "${SRC_DIR}/MacTahoe-icon-theme" || \
+   clone_or_update "https://github.com/vinceliuice/WhiteSur-icon-theme.git" "${SRC_DIR}/MacTahoe-icon-theme"; then
+    (
+        cd "${SRC_DIR}/MacTahoe-icon-theme"
+        run_as_user bash ./install.sh -d "${REAL_HOME}/.icons" >/dev/null 2>&1 || true
+        run_root cp -ru "${REAL_HOME}/.icons"/* /usr/share/icons/ 2>/dev/null || true
+    )
 fi
 
 ICON_THEME_NAME="MacTahoe-dark"
 for i in "MacTahoe-dark" "MacTahoe" "WhiteSur-dark" "WhiteSur"; do
-    if [ -d "$REAL_HOME/.icons/$i" ] || [ -d "/usr/share/icons/$i" ]; then
-        ICON_THEME_NAME="$i"
-        break
-    fi
+    [[ -d "${REAL_HOME}/.icons/${i}" || -d "/usr/share/icons/${i}" ]] && { ICON_THEME_NAME="${i}"; break; }
 done
 
-# 3.3 Tema de Cursores
-echo -e "${BLUE}   ⬇️  Descargando e instalando Cursores macOS...${NC}"
-rm -rf /tmp/macos-cursors
-git clone --depth=1 https://github.com/vinceliuice/WhiteSur-cursors.git /tmp/macos-cursors 2>/dev/null || true
-if [ -d "/tmp/macos-cursors/dist" ]; then
-    cp -r /tmp/macos-cursors/dist "$REAL_HOME/.icons/WhiteSur-cursors" 2>/dev/null || true
-    sudo cp -r /tmp/macos-cursors/dist /usr/share/icons/WhiteSur-cursors 2>/dev/null || true
-    rm -rf /tmp/macos-cursors
-fi
 CURSOR_THEME_NAME="WhiteSur-cursors"
+if clone_or_update "https://github.com/vinceliuice/WhiteSur-cursors.git" "${SRC_DIR}/WhiteSur-cursors"; then
+    if [[ -d "${SRC_DIR}/WhiteSur-cursors/dist" ]]; then
+        cp -ru "${SRC_DIR}/WhiteSur-cursors/dist" "${REAL_HOME}/.icons/WhiteSur-cursors" 2>/dev/null || true
+        run_root cp -ru "${SRC_DIR}/WhiteSur-cursors/dist" /usr/share/icons/WhiteSur-cursors 2>/dev/null || true
+    fi
+fi
 
-# Aplicar en XFCE (xsettings + xfwm4 + archivos GTK)
-xfconf_set "xsettings" "/Net/ThemeName" "string" "$GTK_THEME_DARK"
-xfconf_set "xfwm4" "/general/theme" "string" "$GTK_THEME_DARK"
-xfconf_set "xsettings" "/Net/IconThemeName" "string" "$ICON_THEME_NAME"
-xfconf_set "xsettings" "/Gtk/CursorThemeName" "string" "$CURSOR_THEME_NAME"
+xfconf_set "xsettings" "/Net/ThemeName" "string" "${GTK_THEME_DARK}"
+xfconf_set "xfwm4" "/general/theme" "string" "${GTK_THEME_DARK}"
+xfconf_set "xsettings" "/Net/IconThemeName" "string" "${ICON_THEME_NAME}"
+xfconf_set "xsettings" "/Gtk/CursorThemeName" "string" "${CURSOR_THEME_NAME}"
 xfconf_set "xsettings" "/Gtk/CursorThemeSize" "int" "24"
-
-# Ordenar botones: Cerrar (C), Minimizar (H), Maximizar (M) a la izquierda
 xfconf_set "xfwm4" "/general/button_layout" "string" "CHM|"
 xfconf_set "xfwm4" "/general/use_compositing" "bool" "true"
 
-cat > "$REAL_HOME/.config/gtk-3.0/settings.ini" << EOF
-[Settings]
-gtk-theme-name=$GTK_THEME_DARK
-gtk-icon-theme-name=$ICON_THEME_NAME
+write_managed_file "${REAL_HOME}/.config/gtk-3.0/settings.ini" "[Settings]
+gtk-theme-name=${GTK_THEME_DARK}
+gtk-icon-theme-name=${ICON_THEME_NAME}
 gtk-font-name=SF Pro Text 10
-gtk-cursor-theme-name=$CURSOR_THEME_NAME
+gtk-cursor-theme-name=${CURSOR_THEME_NAME}
 gtk-cursor-theme-size=24
-gtk-application-prefer-dark-theme=1
-EOF
+gtk-application-prefer-dark-theme=1"
 
-cat > "$REAL_HOME/.gtkrc-2.0" << EOF
-gtk-theme-name="$GTK_THEME_DARK"
-gtk-icon-theme-name="$ICON_THEME_NAME"
-gtk-font-name="SF Pro Text 10"
-gtk-cursor-theme-name="$CURSOR_THEME_NAME"
-gtk-cursor-theme-size=24
-EOF
+write_managed_file "${REAL_HOME}/.gtkrc-2.0" "gtk-theme-name=\"${GTK_THEME_DARK}\"
+gtk-icon-theme-name=\"${ICON_THEME_NAME}\"
+gtk-font-name=\"SF Pro Text 10\"
+gtk-cursor-theme-name=\"${CURSOR_THEME_NAME}\"
+gtk-cursor-theme-size=24"
 
-echo -e "${GREEN}   ✓ Tema GTK ($GTK_THEME_DARK), Iconos ($ICON_THEME_NAME) y Cursores ($CURSOR_THEME_NAME) instalados${NC}"
-
-# =============================================================================
-# PASO 4: SONIDOS macOS BIG SUR
-# =============================================================================
-echo -e "\n${YELLOW}🔊 [4/12] Instalando y activando sonidos macOS Big Sur...${NC}"
-
-rm -rf /tmp/bigsur.zip /tmp/bigsur-extract
-ZIP_URL="https://github.com/gxanshu/macos-bigsur-sound-theme-linux/archive/refs/heads/main.zip"
-if curl -sL "$ZIP_URL" --max-time 60 -o "/tmp/bigsur.zip" && [ -s "/tmp/bigsur.zip" ]; then
-    unzip -q -o "/tmp/bigsur.zip" -d "/tmp/bigsur-extract" 2>/dev/null || true
-    FOUND_SOUND=$(find /tmp/bigsur-extract -type d -name "bigsur" | head -n 1)
-    if [ -n "$FOUND_SOUND" ]; then
-        sudo cp -r "$FOUND_SOUND" /usr/share/sounds/ 2>/dev/null || true
-        cp -r "$FOUND_SOUND" "$REAL_HOME/.local/share/sounds/" 2>/dev/null || true
+# Kvantum real para Qt5/Qt6 (VLC, OBS, qBittorrent, etc.)
+KVANTUM_DIR="${REAL_HOME}/.config/Kvantum"
+KVANTUM_THEME_DARK=""
+KVANTUM_THEME_LIGHT=""
+if clone_or_update "https://github.com/vinceliuice/MacTahoe-kde.git" "${SRC_DIR}/MacTahoe-kde" || \
+   clone_or_update "https://github.com/vinceliuice/WhiteSur-kde.git" "${SRC_DIR}/MacTahoe-kde"; then
+    if [[ -d "${SRC_DIR}/MacTahoe-kde/Kvantum" ]]; then
+        cp -ru "${SRC_DIR}/MacTahoe-kde/Kvantum/"* "${KVANTUM_DIR}/" 2>/dev/null || true
+        run_root cp -ru "${SRC_DIR}/MacTahoe-kde/Kvantum/"* /usr/share/Kvantum/ 2>/dev/null || true
     fi
-    rm -rf /tmp/bigsur.zip /tmp/bigsur-extract
+fi
+for kt in "MacTahoeDark" "MacTahoe-Dark" "MacTahoe" "WhiteSurDark" "WhiteSur-dark" "WhiteSur"; do
+    [[ -d "${KVANTUM_DIR}/${kt}" || -d "/usr/share/Kvantum/${kt}" ]] && { KVANTUM_THEME_DARK="${kt}"; break; }
+done
+for kt in "MacTahoeLight" "MacTahoe-Light" "MacTahoe" "WhiteSurLight" "WhiteSur"; do
+    [[ -d "${KVANTUM_DIR}/${kt}" || -d "/usr/share/Kvantum/${kt}" ]] && { KVANTUM_THEME_LIGHT="${kt}"; break; }
+done
+if [[ -n "${KVANTUM_THEME_DARK}" ]]; then
+    write_managed_file "${KVANTUM_DIR}/kvantum.kvconfig" "[General]
+theme=${KVANTUM_THEME_DARK}"
+    write_managed_file "${REAL_HOME}/.config/qt5ct/qt5ct.conf" "[Appearance]
+icon_theme=${ICON_THEME_NAME}
+style=kvantum
+
+[Fonts]
+fixed=\"SF Mono,11,-1,5,50,0,0,0,0,0\"
+general=\"SF Pro Text,10,-1,5,50,0,0,0,0,0\""
+    write_managed_file "${REAL_HOME}/.config/qt6ct/qt6ct.conf" "[Appearance]
+icon_theme=${ICON_THEME_NAME}
+style=kvantum
+
+[Fonts]
+fixed=\"SF Mono,11,-1,5,50,0,0,0,0,0\"
+general=\"SF Pro Text,10,-1,5,50,0,0,0,0,0\""
+    log_ok "Kvantum configurado con tema ${KVANTUM_THEME_DARK} (Qt5/Qt6)."
+fi
+if ! grep -q "^QT_STYLE_OVERRIDE=kvantum$" /etc/environment 2>/dev/null; then
+    echo "QT_STYLE_OVERRIDE=kvantum" | run_root tee -a /etc/environment >/dev/null 2>&1 || true
+fi
+if ! grep -q "^QT_QPA_PLATFORMTHEME=qt5ct$" /etc/environment 2>/dev/null; then
+    echo "QT_QPA_PLATFORMTHEME=qt5ct" | run_root tee -a /etc/environment >/dev/null 2>&1 || true
 fi
 
+# ==============================================================================
+# FASE 6: SONIDOS macOS BIG SUR
+# ==============================================================================
+log_info "=== [6/13] Instalando sonidos macOS Big Sur ==="
+SOUND_DEST="${REAL_HOME}/.local/share/sounds/bigsur"
+if clone_or_update "https://github.com/gxanshu/macos-bigsur-sound-theme-linux.git" "${SRC_DIR}/bigsur-sound"; then
+    FOUND_SOUND="$(find "${SRC_DIR}/bigsur-sound" -type d -name "bigsur" | head -n 1 || true)"
+    if [[ -n "${FOUND_SOUND}" ]]; then
+        run_root cp -ru "${FOUND_SOUND}" /usr/share/sounds/ 2>/dev/null || true
+        rm -rf "${SOUND_DEST}" && cp -a "${FOUND_SOUND}" "${SOUND_DEST}"
+    fi
+fi
 xfconf_set "xsettings" "/Net/SoundThemeName" "string" "bigsur"
 xfconf_set "xsettings" "/Net/EnableEventSounds" "bool" "true"
 xfconf_set "xsettings" "/Net/EnableInputFeedbackSounds" "bool" "true"
-
-cat > "$REAL_HOME/.config/autostart/macos-startup-chime.desktop" << 'EOF'
-[Desktop Entry]
+write_managed_file "${REAL_HOME}/.config/autostart/macos-startup-chime.desktop" '[Desktop Entry]
 Type=Application
 Name=macOS Startup Chime
 Exec=sh -c "paplay /usr/share/sounds/bigsur/stereo/desktop-login.oga 2>/dev/null || paplay /usr/share/sounds/freedesktop/stereo/service-login.oga 2>/dev/null || true"
-X-GNOME-Autostart-enabled=true
-EOF
+X-GNOME-Autostart-enabled=true'
 
-echo -e "${GREEN}   ✓ Sonidos Big Sur instalados y activados${NC}"
-
-# =============================================================================
-# PASO 5: PANEL SUPERIOR Y PLANK DOCK
-# =============================================================================
-echo -e "\n${YELLOW}🍎 [5/12] Configurando Panel Superior con Logo Apple y Plank Dock...${NC}"
-
-cat > /tmp/apple-logo.svg << 'EOF'
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 170" width="100%" height="100%">
-  <path fill="#FFFFFF" d="M150.37 130.25c-2.45 5.66-5.35 10.87-8.71 15.66-4.58 6.53-8.33 11.05-11.22 13.56-4.48 4.12-9.28 6.23-14.42 6.35-3.69 0-8.14-1.05-13.32-3.18-5.19-2.12-9.97-3.17-14.34-3.17-4.58 0-9.49 1.05-14.75 3.17-5.26 2.13-9.5 3.24-12.74 3.35-4.35.13-9.13-1.9-14.34-6.08-3.69-3.03-7.61-7.82-11.77-14.37-5.93-9.28-10.76-19.99-14.47-32.12-3.71-12.13-5.56-23.36-5.56-33.68 0-12.87 3.22-23.47 9.65-31.78 6.44-8.31 14.54-12.63 24.31-12.96 4.92 0 10.35 1.49 16.29 4.46 5.93 2.97 9.77 4.51 11.51 4.62 1.45 0 5.64-1.78 12.56-5.34 6.93-3.56 13.06-5.07 18.39-4.54 13.65 1.1 23.91 6.49 30.78 16.17-12.19 7.39-18.15 17.65-17.88 30.78.27 10.27 4.28 18.82 12.02 25.65 5.46 4.86 11.97 7.79 19.53 8.79-1.57 4.79-3.43 9.69-5.58 14.69zM119.22 31.01c0 8.05-2.94 15.56-8.82 22.53-7.09 8.28-15.65 13.05-24.91 12.3-.19-.96-.29-2.01-.29-3.15 0-7.73 3.25-15.99 9.75-23.23 3.11-3.51 7.06-6.42 11.85-8.73 4.79-2.31 9.33-3.59 13.62-3.84.13 1.42.2 2.79.2 4.12z"/>
+# ==============================================================================
+# FASE 7: PANEL SUPERIOR (LOGO APPLE) Y PLANK DOCK
+# ==============================================================================
+log_info "=== [7/13] Configurando panel superior y Plank Dock ==="
+if ! download_valid_icon "/tmp/apple-logo" "https://cdn.simpleicons.org/apple/FFFFFF" >/dev/null; then
+    cat > /tmp/apple-logo.svg << 'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="100%" height="100%" fill="#FFFFFF">
+  <path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/>
 </svg>
 EOF
-sudo mv /tmp/apple-logo.svg /usr/share/pixmaps/apple-logo.svg
-sudo chmod 644 /usr/share/pixmaps/apple-logo.svg
+fi
+run_root mv -f /tmp/apple-logo.svg /usr/share/pixmaps/apple-logo.svg
+run_root chmod 644 /usr/share/pixmaps/apple-logo.svg
 
-mkdir -p "$REAL_HOME/.config/xfce4/panel"
-for rc in "$REAL_HOME/.config/xfce4/panel"/whiskermenu-*.rc; do
-    if [ -f "$rc" ]; then
-        sed -i 's|^button-icon=.*|button-icon=/usr/share/pixmaps/apple-logo.svg|g' "$rc"
-        sed -i 's|^show-button-title=.*|show-button-title=false|g' "$rc"
-    fi
+for rc in "${REAL_HOME}/.config/xfce4/panel"/whiskermenu-*.rc; do
+    [[ -f "${rc}" ]] || continue
+    sed -i 's|^button-icon=.*|button-icon=/usr/share/pixmaps/apple-logo.svg|g' "${rc}"
+    sed -i 's|^show-button-title=.*|show-button-title=false|g' "${rc}"
 done
-
 for p in $(run_as_user xfconf-query -c xfce4-panel -p /plugins -l 2>/dev/null | grep "whiskermenu" || true); do
-    PLUGIN_BASE=$(echo "$p" | cut -d'/' -f1-3)
-    xfconf_set "xfce4-panel" "$PLUGIN_BASE/button-icon" "string" "/usr/share/pixmaps/apple-logo.svg"
-    xfconf_set "xfce4-panel" "$PLUGIN_BASE/show-button-title" "bool" "false"
+    PLUGIN_BASE="$(echo "${p}" | cut -d'/' -f1-3)"
+    xfconf_set "xfce4-panel" "${PLUGIN_BASE}/button-icon" "string" "/usr/share/pixmaps/apple-logo.svg"
+    xfconf_set "xfce4-panel" "${PLUGIN_BASE}/show-button-title" "bool" "false"
 done
-
 xfconf_set "xfce4-panel" "/panels/panel-0/position" "string" "p=6;x=0;y=0"
 xfconf_set "xfce4-panel" "/panels/panel-1/position" "string" "p=6;x=0;y=0"
 
-rm -rf /tmp/plank-themes
-git clone --depth=1 https://github.com/Macintosh98/MacOS-Mojave-Plank-themes.git /tmp/plank-themes 2>/dev/null || true
-if [ -d "/tmp/plank-themes" ]; then
-    cp -r /tmp/plank-themes/* "$REAL_HOME/.local/share/plank/themes/" 2>/dev/null || true
-    sudo cp -r /tmp/plank-themes/* /usr/share/plank/themes/ 2>/dev/null || true
-    rm -rf /tmp/plank-themes
-fi
-
-run_as_user dconf write /net/launchpad/plank/docks/dock1/position "'bottom'" 2>/dev/null || true
-run_as_user dconf write /net/launchpad/plank/docks/dock1/alignment "'center'" 2>/dev/null || true
-run_as_user dconf write /net/launchpad/plank/docks/dock1/hide-mode "'intelligent'" 2>/dev/null || true
-run_as_user dconf write /net/launchpad/plank/docks/dock1/icon-size 48 2>/dev/null || true
-run_as_user dconf write /net/launchpad/plank/docks/dock1/zoom-enabled true 2>/dev/null || true
-run_as_user dconf write /net/launchpad/plank/docks/dock1/zoom-percent 150 2>/dev/null || true
-
-cat > "$REAL_HOME/.config/autostart/plank.desktop" << 'EOF'
-[Desktop Entry]
+if [[ "${SESSION_TYPE}" != "wayland" ]]; then
+    if clone_or_update "https://github.com/Macintosh98/MacOS-Mojave-Plank-themes.git" "${SRC_DIR}/plank-themes"; then
+        cp -ru "${SRC_DIR}/plank-themes/"* "${REAL_HOME}/.local/share/plank/themes/" 2>/dev/null || true
+        run_root cp -ru "${SRC_DIR}/plank-themes/"* /usr/share/plank/themes/ 2>/dev/null || true
+    fi
+    run_as_user dconf write /net/launchpad/plank/docks/dock1/position "'bottom'" 2>/dev/null || true
+    run_as_user dconf write /net/launchpad/plank/docks/dock1/alignment "'center'" 2>/dev/null || true
+    run_as_user dconf write /net/launchpad/plank/docks/dock1/hide-mode "'intelligent'" 2>/dev/null || true
+    run_as_user dconf write /net/launchpad/plank/docks/dock1/icon-size 48 2>/dev/null || true
+    run_as_user dconf write /net/launchpad/plank/docks/dock1/zoom-enabled true 2>/dev/null || true
+    run_as_user dconf write /net/launchpad/plank/docks/dock1/zoom-percent 150 2>/dev/null || true
+    write_managed_file "${REAL_HOME}/.config/autostart/plank.desktop" '[Desktop Entry]
 Type=Application
 Name=Plank Dock
 Exec=plank
 X-GNOME-Autostart-enabled=true
 X-XFCE-Autostart-Override=true
-NoDisplay=false
-EOF
-
-echo -e "${GREEN}   ✓ Panel Superior y Plank Dock configurados${NC}"
-
-# =============================================================================
-# PASO 6: PLYMOUTH
-# =============================================================================
-echo -e "\n${YELLOW}🖥️  [6/12] Instalando tema de arranque Apple Mac Plymouth...${NC}"
-
-rm -rf /tmp/apple-mac-plymouth
-git clone --depth=1 https://github.com/navisjayaseelan/apple-mac-plymouth.git /tmp/apple-mac-plymouth 2>/dev/null || true
-if [ -d "/tmp/apple-mac-plymouth/apple-mac-plymouth" ]; then
-    sudo mkdir -p /usr/share/plymouth/themes
-    sudo cp -r /tmp/apple-mac-plymouth/apple-mac-plymouth /usr/share/plymouth/themes/
-    sudo update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth /usr/share/plymouth/themes/apple-mac-plymouth/apple-mac-plymouth.plymouth 100 2>/dev/null || true
-    sudo update-alternatives --set default.plymouth /usr/share/plymouth/themes/apple-mac-plymouth/apple-mac-plymouth.plymouth 2>/dev/null || true
-    command -v update-initramfs &>/dev/null && sudo update-initramfs -u >/dev/null 2>&1 || true
-    rm -rf /tmp/apple-mac-plymouth
-    echo -e "${GREEN}   ✓ Plymouth instalado${NC}"
+NoDisplay=false'
 fi
 
-# =============================================================================
-# PASO 7: APLICACIONES (LOCALSEND, APPLE TV, APPLE MUSIC, OFFICE, SAFARI)
-# =============================================================================
-echo -e "\n${YELLOW}🎵 [7/12] Instalando LocalSend, Apple TV, Apple Music, Office y Safari...${NC}"
+# ==============================================================================
+# FASE 8: PLYMOUTH
+# ==============================================================================
+if [[ "${INSTALL_PLYMOUTH}" == "true" ]]; then
+    log_info "=== [8/13] Instalando tema Apple Mac Plymouth ==="
+    if clone_or_update "https://github.com/navisjayaseelan/apple-mac-plymouth.git" "${SRC_DIR}/apple-mac-plymouth"; then
+        PLY_SRC="${SRC_DIR}/apple-mac-plymouth/apple-mac-plymouth"
+        if [[ -d "${PLY_SRC}" ]]; then
+            run_root cp -ru "${PLY_SRC}" /usr/share/plymouth/themes/
+            PLY_FILE="$(find /usr/share/plymouth/themes/apple-mac-plymouth -name "*.plymouth" | head -n 1 || true)"
+            if [[ -n "${PLY_FILE}" ]]; then
+                run_root update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth "${PLY_FILE}" 100
+                run_root update-alternatives --set default.plymouth "${PLY_FILE}"
+                command -v update-initramfs >/dev/null 2>&1 && run_root update-initramfs -u >/dev/null 2>&1 || true
+            fi
+        fi
+    fi
+fi
 
-APP_ICON_DIR="$REAL_HOME/.local/share/icons/hicolor/256x256/apps"
-mkdir -p "$APP_ICON_DIR"
+# ==============================================================================
+# FASE 9: APPS (LOCALSEND, APPLE TV, APPLE MUSIC, OFFICE, FIREFOX->SAFARI)
+# ==============================================================================
+APP_DIR="${REAL_HOME}/.local/share/applications"
+APP_ICON_DIR="${REAL_HOME}/.local/share/icons/hicolor/256x256/apps"
+SCALABLE_APP_DIR="${REAL_HOME}/.local/share/icons/hicolor/scalable/apps"
+BIN_DIR="${REAL_HOME}/.local/bin"
+IPTV_CFG_DIR="${REAL_HOME}/.config/iptvnator"
 
-cat > "$APP_ICON_DIR/applemusic.svg" << 'EOF'
+ICON_APPLEMUSIC="$(download_valid_icon "${APP_ICON_DIR}/applemusic" "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/apple-music.svg" "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/apple-music.png" || true)"
+[[ -z "${ICON_APPLEMUSIC}" ]] && { cat > "${APP_ICON_DIR}/applemusic.svg" << 'EOF'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="am" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#FF5E7E"/><stop offset="100%" stop-color="#FF2D55"/></linearGradient></defs><rect width="512" height="512" rx="115" fill="url(#am)"/><path fill="#FFF" d="M368 122c0-10.5-9.2-18.3-19.6-16.3l-152 29c-8.3 1.6-14.4 8.9-14.4 17.4v185.3c-10.2-6.8-23.3-10.4-37.3-9.1-27.1 2.5-48.7 23.6-50.5 50.1-2.1 31.2 22.8 56.6 53.8 56.6 29.8 0 54-23.7 54-53.5V212l134-25.6v118c-10.2-6.8-23.3-10.4-37.3-9.1-27.1 2.5-48.7 23.6-50.5 50.1-2.1 31.2 22.8 56.6 53.8 56.6 29.8 0 54-23.7 54-53.5V122z"/></svg>
 EOF
+ICON_APPLEMUSIC="${APP_ICON_DIR}/applemusic.svg"; }
 
-cat > "$APP_ICON_DIR/appletv.svg" << 'EOF'
+ICON_APPLETV="$(download_valid_icon "${APP_ICON_DIR}/appletv" "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/apple-tv-plus.svg" "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/apple-tv-plus.png" "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/apple-tv.svg" || true)"
+[[ -z "${ICON_APPLETV}" ]] && { cat > "${APP_ICON_DIR}/appletv.svg" << 'EOF'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="atv" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#2C2C2E"/><stop offset="100%" stop-color="#000000"/></linearGradient></defs><rect width="512" height="512" rx="115" fill="url(#atv)"/><path fill="#FFF" d="M168.5 190c-12 21-29 20-29 20s-2-15 9-29c10-13 26-14 26-14s3 11-6 23zm-6.5 29c14 0 20 9 30 9s18-9 31-9c12 0 25 7 32 18-28 16-23 53 5 64-7 17-16 33-28 45-11 11-18 11-28 4-11-6-21-6-32 0-10 6-18 6-28-4-16-16-29-46-29-73 0-32 21-54 47-54zm95-14h28v26h23v21h-23v55c0 11 5 16 15 16 4 0 8-1 8-1v21s-6 2-15 2c-22 0-36-12-36-35v-58h-16v-21h16v-26zm62 26h29l23 82h1l23-82h28l-37 110h-30l-37-110z"/></svg>
 EOF
+ICON_APPLETV="${APP_ICON_DIR}/appletv.svg"; }
 
-cat > "$APP_ICON_DIR/office.svg" << 'EOF'
+ICON_OFFICE="$(download_valid_icon "${APP_ICON_DIR}/office" "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/microsoft-office.svg" "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/onlyoffice.svg" || true)"
+[[ -z "${ICON_OFFICE}" ]] && { cat > "${APP_ICON_DIR}/office.svg" << 'EOF'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="off" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FF6A00"/><stop offset="100%" stop-color="#D83B01"/></linearGradient></defs><rect width="512" height="512" rx="115" fill="url(#off)"/><path fill="#FFF" d="M148 156l142-48 82 26v244l-82 24-142-50 142 18V168l-92 22v138l-50 28V156z"/></svg>
 EOF
+ICON_OFFICE="${APP_ICON_DIR}/office.svg"; }
 
-cat > "$APP_ICON_DIR/safari.svg" << 'EOF'
+ICON_SAFARI="$(download_valid_icon "${APP_ICON_DIR}/safari" "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/safari.svg" "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/safari.png" || true)"
+[[ -z "${ICON_SAFARI}" ]] && { cat > "${APP_ICON_DIR}/safari.svg" << 'EOF'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="saf" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#1E90FF"/><stop offset="100%" stop-color="#0066CC"/></linearGradient></defs><rect width="512" height="512" rx="115" fill="#FFF"/><circle cx="256" cy="256" r="210" fill="url(#saf)"/><polygon points="256,256 365,147 285,285" fill="#FF3B30"/><polygon points="256,256 147,365 227,227" fill="#FFF"/></svg>
 EOF
+ICON_SAFARI="${APP_ICON_DIR}/safari.svg"; }
 
-cat > "$APP_ICON_DIR/localsend.svg" << 'EOF'
+ICON_LOCALSEND="$(download_valid_icon "${APP_ICON_DIR}/localsend" "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/localsend.svg" "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/localsend.png" || true)"
+[[ -z "${ICON_LOCALSEND}" ]] && { cat > "${APP_ICON_DIR}/localsend.svg" << 'EOF'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="115" fill="#008080"/><circle cx="256" cy="256" r="150" fill="none" stroke="#FFF" stroke-width="28"/><circle cx="256" cy="256" r="85" fill="none" stroke="#FFF" stroke-width="28"/><circle cx="256" cy="256" r="32" fill="#FFF"/></svg>
 EOF
+ICON_LOCALSEND="${APP_ICON_DIR}/localsend.svg"; }
+cp -f "${APP_ICON_DIR}"/*.svg "${SCALABLE_APP_DIR}/" 2>/dev/null || true
 
-if [ ! -s "$REAL_HOME/.local/bin/localsend" ]; then
-    curl -sL "https://github.com/localsend/localsend/releases/download/v1.15.4/LocalSend-1.15.4-linux-x86_64.AppImage" -o "$REAL_HOME/.local/bin/localsend" || true
-    chmod +x "$REAL_HOME/.local/bin/localsend" 2>/dev/null || true
-fi
-if command -v ufw &>/dev/null; then
-    sudo ufw allow 53317/tcp >/dev/null 2>&1 || true
-    sudo ufw allow 53317/udp >/dev/null 2>&1 || true
-fi
+if [[ "${INSTALL_APPS}" == "true" ]]; then
+    log_info "=== [9/13] Instalando LocalSend, Apple TV, Apple Music y ONLYOFFICE ==="
 
-if [ ! -s "$REAL_HOME/.local/bin/iptvnator" ]; then
-    curl -sL "https://github.com/4gray/iptvnator/releases/download/v0.16.0/iptvnator-0.16.0-linux-x86_64.AppImage" -o "$REAL_HOME/.local/bin/iptvnator" || \
-    curl -sL "https://github.com/4gray/iptvnator/releases/download/v0.14.0/iptvnator-0.14.0-linux-x86_64.AppImage" -o "$REAL_HOME/.local/bin/iptvnator" || true
-    chmod +x "$REAL_HOME/.local/bin/iptvnator" 2>/dev/null || true
-fi
-mkdir -p "$REAL_HOME/.config/iptvnator"
-cat > "$REAL_HOME/.config/iptvnator/store.json" << 'EOF'
-{"playlists": [{"id": "spa", "name": "📺 Canales en Español", "url": "https://iptv-org.github.io/iptv/languages/spa.m3u", "autoRefresh": true}], "settings": {"player": "html5", "theme": "dark"}}
-EOF
+    LOCALSEND_CMD=""
+    if command -v flatpak >/dev/null 2>&1; then
+        log_info "Instalando LocalSend desde Flathub (puede tardar unos minutos)..."
+        if run_root flatpak install -y --noninteractive flathub org.localsend.localsend_app >/dev/null 2>&1; then
+            LOCALSEND_CMD="flatpak run org.localsend.localsend_app"
+        fi
+    fi
+    if [[ -z "${LOCALSEND_CMD}" ]]; then
+        if [[ -x "/usr/bin/localsend_app" ]]; then
+            LOCALSEND_CMD="/usr/bin/localsend_app"
+        elif fetch_latest_github_asset "localsend/localsend" "linux-x86[-_]64\.deb$" "/tmp/localsend.deb"; then
+            wait_for_apt
+            run_root dpkg -i /tmp/localsend.deb >/dev/null 2>&1 || run_root apt-get install -f -y -qq >/dev/null 2>&1 || true
+            rm -f /tmp/localsend.deb
+            command -v localsend_app >/dev/null 2>&1 && LOCALSEND_CMD="$(command -v localsend_app)"
+        fi
+    fi
+    if [[ -z "${LOCALSEND_CMD}" ]]; then
+        [[ ! -s "${BIN_DIR}/localsend" ]] && {
+            fetch_latest_github_asset "localsend/localsend" "linux-x86[-_]64\.AppImage$" "${BIN_DIR}/localsend" || \
+                curl -fsSL -L "https://github.com/localsend/localsend/releases/download/v1.15.4/LocalSend-1.15.4-linux-x86_64.AppImage" -o "${BIN_DIR}/localsend" || true
+            chmod +x "${BIN_DIR}/localsend" 2>/dev/null || true
+        }
+        LOCALSEND_CMD="${BIN_DIR}/localsend --no-sandbox"
+    fi
+    if command -v ufw >/dev/null 2>&1; then
+        run_root ufw allow 53317/tcp >/dev/null 2>&1 || true
+        run_root ufw allow 53317/udp >/dev/null 2>&1 || true
+    fi
 
-if [ ! -s "$REAL_HOME/.local/bin/zuno" ]; then
-    curl -sL "https://github.com/noFAYZ/zuno/releases/download/v1.4.0/Zuno_1.4.0_amd64.AppImage" -o "$REAL_HOME/.local/bin/zuno" || true
-    chmod +x "$REAL_HOME/.local/bin/zuno" 2>/dev/null || true
-fi
+    if [[ ! -x "/usr/bin/iptvnator" && ! -x "${BIN_DIR}/iptvnator" ]]; then
+        if fetch_latest_github_asset "4gray/iptvnator" "(amd64|x86_64).*\.deb$" "/tmp/iptvnator.deb"; then
+            wait_for_apt
+            run_root dpkg -i /tmp/iptvnator.deb >/dev/null 2>&1 || run_root apt-get install -f -y -qq >/dev/null 2>&1 || true
+            rm -f /tmp/iptvnator.deb
+        fi
+    fi
+    IPTV_SANDBOX_FLAG=""
+    if [[ -x "/usr/bin/iptvnator" ]]; then
+        IPTV_BIN="/usr/bin/iptvnator"
+    elif [[ -x "${BIN_DIR}/iptvnator" ]]; then
+        IPTV_BIN="${BIN_DIR}/iptvnator"
+        IPTV_SANDBOX_FLAG="--no-sandbox "
+    else
+        fetch_latest_github_asset "4gray/iptvnator" "(x86_64|amd64).*\.AppImage$" "${BIN_DIR}/iptvnator" || \
+            curl -fsSL -L "https://github.com/4gray/iptvnator/releases/download/v0.16.0/iptvnator-0.16.0-linux-x86_64.AppImage" -o "${BIN_DIR}/iptvnator" || true
+        chmod +x "${BIN_DIR}/iptvnator" 2>/dev/null || true
+        IPTV_BIN="${BIN_DIR}/iptvnator"
+        IPTV_SANDBOX_FLAG="--no-sandbox "
+    fi
+    preserve_or_write "${IPTV_CFG_DIR}/store.json" '{"playlists": [{"id": "spa", "name": "📺 Canales en Español", "url": "https://iptv-org.github.io/iptv/languages/spa.m3u", "autoRefresh": true}], "settings": {"player": "html5", "theme": "dark"}}'
 
-if command -v flatpak &>/dev/null; then
-    sudo flatpak install -y --noninteractive flathub org.onlyoffice.desktopeditors >/dev/null 2>&1 || true
-fi
+    if [[ ! -x "/usr/bin/zuno" && ! -x "${BIN_DIR}/zuno" ]]; then
+        if fetch_latest_github_asset "noFAYZ/zuno" "(amd64|x86_64).*\.deb$" "/tmp/zuno.deb"; then
+            wait_for_apt
+            run_root dpkg -i /tmp/zuno.deb >/dev/null 2>&1 || run_root apt-get install -f -y -qq >/dev/null 2>&1 || true
+            rm -f /tmp/zuno.deb
+        fi
+    fi
+    ZUNO_SANDBOX_FLAG=""
+    if [[ -x "/usr/bin/zuno" ]]; then
+        ZUNO_BIN="/usr/bin/zuno"
+    elif [[ -x "${BIN_DIR}/zuno" ]]; then
+        ZUNO_BIN="${BIN_DIR}/zuno"
+        ZUNO_SANDBOX_FLAG="--no-sandbox "
+    else
+        fetch_latest_github_asset "noFAYZ/zuno" "(amd64|x86_64).*\.AppImage$" "${BIN_DIR}/zuno" || \
+            curl -fsSL -L "https://github.com/noFAYZ/zuno/releases/download/v1.4.0/Zuno_1.4.0_amd64.AppImage" -o "${BIN_DIR}/zuno" || true
+        chmod +x "${BIN_DIR}/zuno" 2>/dev/null || true
+        ZUNO_BIN="${BIN_DIR}/zuno"
+        ZUNO_SANDBOX_FLAG="--no-sandbox "
+    fi
 
-cat > "$REAL_HOME/.local/share/applications/localsend.desktop" << EOF
-[Desktop Entry]
+    if command -v flatpak >/dev/null 2>&1; then
+        log_info "Instalando ONLYOFFICE desde Flathub (puede tardar unos minutos)..."
+        run_root flatpak install -y --noninteractive flathub org.onlyoffice.desktopeditors >/dev/null 2>&1 || true
+    fi
+
+    write_managed_file "${APP_DIR}/localsend.desktop" "[Desktop Entry]
 Name=LocalSend (AirDrop)
-Exec=$REAL_HOME/.local/bin/localsend --no-sandbox %U
-Icon=$APP_ICON_DIR/localsend.svg
+Exec=${LOCALSEND_CMD} %U
+Icon=${ICON_LOCALSEND}
 Terminal=false
 Type=Application
 Categories=Network;FileTransfer;
-EOF
+StartupNotify=true"
 
-cat > "$REAL_HOME/.local/share/applications/appletv.desktop" << EOF
-[Desktop Entry]
+    write_managed_file "${REAL_HOME}/.config/autostart/localsend.desktop" "[Desktop Entry]
+Type=Application
+Name=LocalSend (AirDrop en bandeja)
+Exec=${LOCALSEND_CMD} --hidden
+Icon=${ICON_LOCALSEND}
+X-GNOME-Autostart-enabled=true"
+
+    write_managed_file "${APP_DIR}/appletv.desktop" "[Desktop Entry]
 Name=Apple TV
-Exec=$REAL_HOME/.local/bin/iptvnator --no-sandbox --ozone-platform=x11 %U
-Icon=$APP_ICON_DIR/appletv.svg
+Exec=${IPTV_BIN} ${IPTV_SANDBOX_FLAG}--ozone-platform=x11 %U
+Icon=${ICON_APPLETV}
 Terminal=false
 Type=Application
 Categories=AudioVideo;Video;Player;
-EOF
+StartupNotify=true"
 
-cat > "$REAL_HOME/.local/share/applications/applemusic.desktop" << EOF
-[Desktop Entry]
+    write_managed_file "${APP_DIR}/applemusic.desktop" "[Desktop Entry]
 Name=Apple Music
-Exec=env WEBKIT_DISABLE_DMABUF_RENDERER=1 $REAL_HOME/.local/bin/zuno --no-sandbox %U
-Icon=$APP_ICON_DIR/applemusic.svg
+Exec=env WEBKIT_DISABLE_DMABUF_RENDERER=1 ${ZUNO_BIN} ${ZUNO_SANDBOX_FLAG}%U
+Icon=${ICON_APPLEMUSIC}
 Terminal=false
 Type=Application
 Categories=Audio;Music;Player;
-EOF
+StartupNotify=true"
 
-cat > "$REAL_HOME/.local/share/applications/office.desktop" << EOF
-[Desktop Entry]
+    write_managed_file "${APP_DIR}/office.desktop" "[Desktop Entry]
 Name=Office
 Exec=flatpak run org.onlyoffice.desktopeditors %U
-Icon=$APP_ICON_DIR/office.svg
+Icon=${ICON_OFFICE}
 Terminal=false
 Type=Application
 Categories=Office;
-EOF
+StartupNotify=true"
+fi
 
-cat > "$REAL_HOME/.local/share/applications/safari.desktop" << EOF
-[Desktop Entry]
+# Firefox -> Safari limpio con Safari-Theme-for-Firefox
+if [[ "${KEEP_FIREFOX}" != "true" ]]; then
+    log_warn "Eliminando Firefox previo (.deb, Snap, Flatpak, AppImage y perfiles) para instalación limpia..."
+    pkill -x firefox 2>/dev/null || true
+    pkill -x firefox-bin 2>/dev/null || true
+    pkill -x firefox-esr 2>/dev/null || true
+    sleep 1
+    pkill -9 -x firefox 2>/dev/null || true
+    if command -v snap >/dev/null 2>&1 && snap list firefox >/dev/null 2>&1; then
+        run_root snap remove --purge firefox >/dev/null 2>&1 || true
+    fi
+    if command -v flatpak >/dev/null 2>&1; then
+        run_root flatpak uninstall -y --delete-data org.mozilla.firefox >/dev/null 2>&1 || true
+        run_as_user flatpak uninstall -y --delete-data org.mozilla.firefox >/dev/null 2>&1 || true
+    fi
+    wait_for_apt
+    DEBIAN_FRONTEND=noninteractive run_root apt-get purge -y firefox firefox-esr 'firefox-l10n-*' 'firefox-locale-*' >/dev/null 2>&1 || true
+    run_root rm -rf "${REAL_HOME}/.mozilla/firefox" "${REAL_HOME}/.cache/mozilla/firefox" \
+        "${REAL_HOME}/.var/app/org.mozilla.firefox" "${REAL_HOME}/snap/firefox" \
+        /etc/firefox /etc/firefox-esr /usr/lib/firefox /usr/lib/firefox-esr /opt/firefox 2>/dev/null || true
+
+    log_info "Instalando Firefox nativo (.deb oficial de Mozilla)..."
+    run_root install -d -m 0755 /etc/apt/keyrings
+    if run_root wget -q https://packages.mozilla.org/apt/repo-signing-key.gpg -O /etc/apt/keyrings/packages.mozilla.org.asc 2>/dev/null && \
+       [[ -s /etc/apt/keyrings/packages.mozilla.org.asc ]]; then
+        echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main" | \
+            run_root tee /etc/apt/sources.list.d/mozilla.list >/dev/null
+        printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' | \
+            run_root tee /etc/apt/preferences.d/mozilla >/dev/null
+        wait_for_apt
+        run_root apt-get update -qq 2>/dev/null || true
+        DEBIAN_FRONTEND=noninteractive run_root apt-get install -y firefox >/dev/null 2>&1 || true
+    fi
+    command -v firefox >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive run_root apt-get install -y firefox-esr >/dev/null 2>&1 || true
+fi
+
+FF_BIN_CMD=""
+command -v firefox >/dev/null 2>&1 && FF_BIN_CMD="firefox"
+[[ -z "${FF_BIN_CMD}" ]] && command -v firefox-esr >/dev/null 2>&1 && FF_BIN_CMD="firefox-esr"
+
+if [[ -n "${FF_BIN_CMD}" ]]; then
+    if [[ -z "$(ls -d "${REAL_HOME}/.mozilla/firefox/"*.default* 2>/dev/null || true)" ]]; then
+        run_as_user "${FF_BIN_CMD}" --headless -CreateProfile "default-release" >/dev/null 2>&1 || \
+            timeout 8 run_as_user "${FF_BIN_CMD}" --headless >/dev/null 2>&1 || true
+        sleep 1
+    fi
+    SAFARI_FF_SRC="${SRC_DIR}/Safari-Theme-for-Firefox"
+    clone_or_update "https://github.com/diedummydie/Safari-Theme-for-Firefox.git" "${SAFARI_FF_SRC}" || true
+    if [[ -f "${SAFARI_FF_SRC}/userChrome.css" && -d "${SAFARI_FF_SRC}/lib" ]]; then
+        for pf in "${REAL_HOME}/.mozilla/firefox/"*.default*; do
+            [[ -d "${pf}" ]] || continue
+            mkdir -p "${pf}/chrome"
+            cp -f "${SAFARI_FF_SRC}/userChrome.css" "${pf}/chrome/userChrome.css"
+            rm -rf "${pf}/chrome/lib"
+            cp -a "${SAFARI_FF_SRC}/lib" "${pf}/chrome/lib"
+            append_line_if_missing "${pf}/user.js" "toolkit.legacyUserProfileCustomizations.stylesheets" 'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);'
+            chown -R "${REAL_USER}:${REAL_GID}" "${pf}/chrome" "${pf}/user.js" 2>/dev/null || true
+        done
+        log_ok "Safari-Theme-for-Firefox aplicado."
+    fi
+    SAFARI_OVERRIDDEN=false
+    for sys_ff in /usr/share/applications/firefox.desktop /usr/share/applications/firefox-esr.desktop; do
+        if [[ -f "${sys_ff}" ]]; then
+            dest_ff="${APP_DIR}/$(basename "${sys_ff}")"
+            cp -f "${sys_ff}" "${dest_ff}"
+            sed -i '/^Name\[/d; /^GenericName\[/d; /^Comment\[/d' "${dest_ff}"
+            sed -i '0,/^Name=.*/s//Name=Safari/' "${dest_ff}"
+            sed -i '0,/^GenericName=.*/s//GenericName=Navegador Web/' "${dest_ff}"
+            sed -i "0,/^Icon=.*/s||Icon=${ICON_SAFARI}|" "${dest_ff}"
+            chmod +x "${dest_ff}" 2>/dev/null || true
+            chown "${REAL_USER}:${REAL_GID}" "${dest_ff}" 2>/dev/null || true
+            SAFARI_OVERRIDDEN=true
+        fi
+    done
+    SAFARI_NODISPLAY="false"
+    [[ "${SAFARI_OVERRIDDEN}" == "true" ]] && SAFARI_NODISPLAY="true"
+    write_managed_file "${APP_DIR}/safari.desktop" "[Desktop Entry]
 Name=Safari
-Exec=firefox %u
-Icon=$APP_ICON_DIR/safari.svg
+GenericName=Navegador Web
+Comment=Firefox personalizado como Safari
+Exec=${FF_BIN_CMD} %u
+Icon=${ICON_SAFARI}
 Terminal=false
 Type=Application
 Categories=Network;WebBrowser;
-EOF
+StartupWMClass=${FF_BIN_CMD}
+StartupNotify=true
+NoDisplay=${SAFARI_NODISPLAY}"
+fi
 
-chmod +x "$REAL_HOME/.local/share/applications/"*.desktop 2>/dev/null || true
-run_as_user update-desktop-database "$REAL_HOME/.local/share/applications" 2>/dev/null || true
-echo -e "${GREEN}   ✓ Aplicaciones instaladas${NC}"
+chmod +x "${APP_DIR}/"*.desktop 2>/dev/null || true
+run_as_user update-desktop-database "${APP_DIR}" 2>/dev/null || true
+run_as_user gtk-update-icon-cache -f "${REAL_HOME}/.local/share/icons/hicolor" 2>/dev/null || true
 
-# =============================================================================
-# PASO 8: WALLPAPERS DINÁMICOS Y REPARACIÓN DE FONDO NEGRO EN XFDESKTOP
-# =============================================================================
-echo -e "\n${YELLOW}🌅 [8/12] Configurando Wallpapers Dinámicos y reparando selector de XFCE...${NC}"
+# ==============================================================================
+# FASE 10: WALLPAPERS DINÁMICOS Y REPARACIÓN DE FONDO NEGRO EN XFDESKTOP
+# ==============================================================================
+log_info "=== [10/13] Configurando Wallpapers Dinámicos y selector XFCE ==="
+BG_DIR="${REAL_HOME}/.local/share/backgrounds"
 
-BG_DIR="/usr/share/backgrounds/macos-dynamic"
-sudo mkdir -p "$BG_DIR" /usr/share/xfce4/backdrops /usr/share/backgrounds/xfce
+if clone_or_update "https://github.com/vinceliuice/WhiteSur-wallpapers.git" "${SRC_DIR}/WhiteSur-wallpapers"; then
+    (
+        cd "${SRC_DIR}/WhiteSur-wallpapers"
+        [[ -f "./install-wallpapers.sh" ]] && run_as_user bash ./install-wallpapers.sh -s 1080p >/dev/null 2>&1 || true
+        cp -ru "./4k/"* "${BG_DIR}/WhiteSur/" 2>/dev/null || \
+            find . -maxdepth 2 \( -iname "*.jpg" -o -iname "*.png" \) -exec cp -u {} "${BG_DIR}/WhiteSur/" \; 2>/dev/null || true
+    )
+fi
+if clone_or_update "https://github.com/japamax/gnome-kde-dynamic-wallpaper-mojave.git" "${SRC_DIR}/mojave-dynamic"; then
+    cp -ru "${SRC_DIR}/mojave-dynamic/"* "${BG_DIR}/Mojave-Dynamic/" 2>/dev/null || true
+fi
+if [[ "${ENABLE_DYNAMIC_HD}" == "true" ]]; then
+    if clone_or_update "https://github.com/saint-13/Linux_Dynamic_Wallpapers.git" "${SRC_DIR}/Linux_Dynamic_Wallpapers"; then
+        [[ -d "${SRC_DIR}/Linux_Dynamic_Wallpapers/Dynamic_Wallpapers" ]] && \
+            run_root cp -ru "${SRC_DIR}/Linux_Dynamic_Wallpapers/Dynamic_Wallpapers/"* /usr/share/backgrounds/Dynamic_Wallpapers/ 2>/dev/null || true
+    fi
+fi
 
-# Descargar fondos verificando que sean imágenes válidas y no archivos vacíos
-sudo curl -sL "https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=1920&q=85" -o "$BG_DIR/mojave-day.jpg" || \
-sudo curl -sL -A "Mozilla/5.0" "https://raw.githubusercontent.com/linuxdotexe/nordic-wallpapers/master/wallpapers/ign_macos.png" -o "$BG_DIR/mojave-day.jpg" || true
+WP_DAY_SRC="$(find "${BG_DIR}/WhiteSur" \( -iname "*day*" -o -iname "*light*" \) | sort | head -n 1 || true)"
+WP_NIGHT_SRC="$(find "${BG_DIR}/WhiteSur" \( -iname "*night*" -o -iname "*dark*" \) | sort | head -n 1 || true)"
+[[ -z "${WP_DAY_SRC}" ]] && WP_DAY_SRC="$(find "${BG_DIR}/WhiteSur" \( -iname "*.jpg" -o -iname "*.png" \) | sort | head -n 1 || true)"
+[[ -z "${WP_NIGHT_SRC}" ]] && WP_NIGHT_SRC="${WP_DAY_SRC}"
 
-sudo curl -sL "https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=1920&q=85" -o "$BG_DIR/mojave-night.jpg" || \
-sudo curl -sL -A "Mozilla/5.0" "https://raw.githubusercontent.com/aynp/dracula-wallpapers/main/os/macos-big-sur-night.jpg" -o "$BG_DIR/mojave-night.jpg" || true
+[[ -n "${WP_DAY_SRC}" && -f "${WP_DAY_SRC}" ]] && run_root cp -f "${WP_DAY_SRC}" /usr/share/xfce4/backdrops/macos-day.jpg 2>/dev/null || true
+[[ -n "${WP_NIGHT_SRC}" && -f "${WP_NIGHT_SRC}" ]] && run_root cp -f "${WP_NIGHT_SRC}" /usr/share/xfce4/backdrops/macos-night.jpg 2>/dev/null || true
+run_root chmod 644 /usr/share/xfce4/backdrops/macos-*.jpg 2>/dev/null || true
 
-sudo chmod 644 "$BG_DIR"/*.jpg 2>/dev/null || true
-
-# Copiar a las carpetas nativas de XFCE (/usr/share/xfce4/backdrops y /usr/share/backgrounds/xfce)
-sudo cp "$BG_DIR/mojave-day.jpg" /usr/share/xfce4/backdrops/macos-day.jpg 2>/dev/null || true
-sudo cp "$BG_DIR/mojave-night.jpg" /usr/share/xfce4/backdrops/macos-night.jpg 2>/dev/null || true
-sudo cp "$BG_DIR"/*.jpg /usr/share/backgrounds/xfce/ 2>/dev/null || true
-sudo chmod 644 /usr/share/xfce4/backdrops/*.jpg /usr/share/backgrounds/xfce/*.jpg 2>/dev/null || true
-
-cat > "$REAL_HOME/.local/bin/macos-day-night-xfce" << EOF
+cat > "${BIN_DIR}/macos-day-night-xfce" << EOF
 #!/usr/bin/env bash
 HOUR=\$(date +%-H)
 if [ "\$HOUR" -ge 6 ] && [ "\$HOUR" -lt 18 ]; then
     WP="/usr/share/xfce4/backdrops/macos-day.jpg"
-    TARGET_THEME="$GTK_THEME_LIGHT"
+    TARGET_THEME="${GTK_THEME_LIGHT}"
+    KTHEME="${KVANTUM_THEME_LIGHT}"
 else
     WP="/usr/share/xfce4/backdrops/macos-night.jpg"
-    TARGET_THEME="$GTK_THEME_DARK"
+    TARGET_THEME="${GTK_THEME_DARK}"
+    KTHEME="${KVANTUM_THEME_DARK}"
 fi
-
 if [ -s "\$WP" ]; then
     for prop in \$(xfconf-query -c xfce4-desktop -p /backdrop -l 2>/dev/null | grep -E "last-image|image-path"); do
         xfconf-query -c xfce4-desktop -p "\$prop" -s "\$WP" 2>/dev/null || true
@@ -525,43 +933,51 @@ if [ -s "\$WP" ]; then
     done
     xfdesktop --reload 2>/dev/null || true
 fi
-
 xfconf-query -c xsettings -p /Net/ThemeName -s "\$TARGET_THEME" 2>/dev/null || true
 xfconf-query -c xfwm4 -p /general/theme -s "\$TARGET_THEME" 2>/dev/null || true
+if [ -n "\$KTHEME" ] && [ -d "\$HOME/.config/Kvantum" ]; then
+    printf '[General]\ntheme=%s\n' "\$KTHEME" > "\$HOME/.config/Kvantum/kvantum.kvconfig"
+fi
 EOF
-chmod +x "$REAL_HOME/.local/bin/macos-day-night-xfce"
+chmod +x "${BIN_DIR}/macos-day-night-xfce"
 
-cat > "$REAL_HOME/.config/systemd/user/macos-day-night.service" << EOF
-[Unit]
+write_managed_file "${REAL_HOME}/.config/systemd/user/macos-day-night.service" "[Unit]
 Description=Sincronizar Wallpaper y Modo Oscuro XFCE
+
 [Service]
 Type=oneshot
-ExecStart=$REAL_HOME/.local/bin/macos-day-night-xfce
-EOF
+ExecStart=${BIN_DIR}/macos-day-night-xfce"
 
-cat > "$REAL_HOME/.config/systemd/user/macos-day-night.timer" << 'EOF'
-[Unit]
+write_managed_file "${REAL_HOME}/.config/systemd/user/macos-day-night.timer" '[Unit]
 Description=Timer horario Wallpaper XFCE
+
 [Timer]
 OnBootSec=1min
 OnUnitActiveSec=15min
 Persistent=true
+
 [Install]
-WantedBy=timers.target
-EOF
+WantedBy=timers.target'
 
 run_as_user systemctl --user daemon-reload 2>/dev/null || true
 run_as_user systemctl --user enable --now macos-day-night.timer 2>/dev/null || true
 
-echo -e "${GREEN}   ✓ Wallpapers dinámicos copiados en /usr/share/xfce4/backdrops y sincronizados${NC}"
+# ==============================================================================
+# FASE 11: ROFI SPOTLIGHT, ACERCA DE ESTE MAC, CUSTOMIZE-MACTAHOE Y HOSTNAME
+# ==============================================================================
+log_info "=== [11/13] Configurando Rofi Spotlight, Acerca de este Mac y CLI ==="
+ROFI_SPOT_DIR="${REAL_HOME}/.local/share/rofi-spotlight"
+if clone_or_update "https://github.com/eromatiya/rofi-spotlight.git" "${SRC_DIR}/rofi-spotlight"; then
+    rm -rf "${ROFI_SPOT_DIR}"
+    cp -a "${SRC_DIR}/rofi-spotlight" "${ROFI_SPOT_DIR}"
+    rm -rf "${ROFI_SPOT_DIR}/.git"
+    chmod +x "${ROFI_SPOT_DIR}/rofi-spotlight.sh" 2>/dev/null || true
+fi
+if command -v fdfind >/dev/null 2>&1 && ! command -v fd >/dev/null 2>&1; then
+    ln -sf "$(command -v fdfind)" "${BIN_DIR}/fd"
+fi
 
-# =============================================================================
-# PASO 9: ROFI SPOTLIGHT, ACERCA DE ESTE MAC Y HOSTNAME
-# =============================================================================
-echo -e "\n${YELLOW}💻 [9/12] Configurando Rofi Spotlight, 'Acerca de este Mac' y Hostname...${NC}"
-
-cat > "$REAL_HOME/.config/rofi/config.rasi" << 'EOF'
-configuration {
+write_managed_file "${REAL_HOME}/.config/rofi/config.rasi" 'configuration {
     modi: "drun,run,filebrowser";
     show-icons: true;
     display-drun: "🔍 Spotlight";
@@ -577,14 +993,13 @@ listview { background-color: transparent; lines: 7; margin: 12px 0 0 0; spacing:
 element { padding: 8px 12px; border-radius: 8px; background-color: transparent; text-color: #eaeaea; }
 element selected { background-color: #0a84ff; text-color: #ffffff; }
 element-icon { size: 28px; margin: 0 12px 0 0; background-color: transparent; }
-element-text { background-color: transparent; text-color: inherit; vertical-align: 0.5; }
-EOF
+element-text { background-color: transparent; text-color: inherit; vertical-align: 0.5; }'
 
-cat > "$REAL_HOME/.local/bin/about-this-mac" << 'EOF'
+cat > "${BIN_DIR}/about-this-mac" << 'EOF'
 #!/usr/bin/env python3
 import gi, os, subprocess, platform
 gi.require_version('Gtk', '3.0')
-from gi.repository import Gtk, GdkPixbuf
+from gi.repository import Gtk, GdkPixbuf, GLib
 
 class AboutThisMac(Gtk.Window):
     def __init__(self):
@@ -592,43 +1007,35 @@ class AboutThisMac(Gtk.Window):
         self.set_default_size(340, 420)
         self.set_resizable(False)
         self.set_position(Gtk.WindowPosition.CENTER)
-
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         vbox.set_margin_top(24); vbox.set_margin_bottom(24)
         vbox.set_margin_start(28); vbox.set_margin_end(28)
         self.add(vbox)
-
         icon_path = "/usr/share/pixmaps/apple-logo.svg"
         if os.path.exists(icon_path):
             pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(icon_path, 72, 72, True)
             vbox.pack_start(Gtk.Image.new_from_pixbuf(pixbuf), False, False, 4)
-
         title = Gtk.Label()
         title.set_markup("<span size='x-large' weight='bold'>macOS Tahoe</span>")
         vbox.pack_start(title, False, False, 0)
-
-        sub = Gtk.Label(label="Versión 26.0 (XFCE Edition)")
-        vbox.pack_start(sub, False, False, 6)
-
-        cpu = subprocess.getoutput("grep -m1 'model name' /proc/cpuinfo | cut -d: -f2").strip() or platform.processor()
+        vbox.pack_start(Gtk.Label(label="Versión 26.0 (XFCE Edition)"), False, False, 6)
+        cpu = subprocess.getoutput("grep -m1 'model name' /proc/cpuinfo | cut -d: -f2-").strip() or platform.processor()
         ram = subprocess.getoutput("free -h | awk '/^Mem:/ {print $2}'").strip()
-        gpu = subprocess.getoutput("lspci | grep -i 'vga\\|3d' | head -n1 | cut -d: -f3").strip()
-
+        gpu = subprocess.getoutput("lspci | grep -i 'vga\\|3d' | head -n1 | cut -d: -f3-").strip()
+        esc = GLib.markup_escape_text
         specs = Gtk.Label()
         specs.set_justify(Gtk.Justification.CENTER)
         specs.set_markup(
-            f"<b>Equipo:</b> {platform.node()}\n"
-            f"<b>Procesador:</b> {cpu[:34]}\n"
-            f"<b>Memoria:</b> {ram}\n"
-            f"<b>Gráficos:</b> {gpu[:34]}\n"
-            f"<b>Kernel:</b> {platform.release()}"
+            f"<b>Equipo:</b> {esc(platform.node())}\n"
+            f"<b>Procesador:</b> {esc(cpu[:34])}\n"
+            f"<b>Memoria:</b> {esc(ram)}\n"
+            f"<b>Gráficos:</b> {esc(gpu[:34])}\n"
+            f"<b>Kernel:</b> {esc(platform.release())}"
         )
         vbox.pack_start(specs, True, True, 8)
-
         upd_btn = Gtk.Button(label="Actualización de software...")
         upd_btn.connect("clicked", self.on_update)
         vbox.pack_start(upd_btn, False, False, 4)
-
     def on_update(self, _widget):
         for cmd in ["mintupdate", "update-manager", "gnome-software"]:
             if subprocess.call(["which", cmd], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
@@ -640,66 +1047,97 @@ win.connect("destroy", Gtk.main_quit)
 win.show_all()
 Gtk.main()
 EOF
-chmod +x "$REAL_HOME/.local/bin/about-this-mac"
-sudo ln -sf "$REAL_HOME/.local/bin/about-this-mac" /usr/local/bin/about-this-mac 2>/dev/null || true
+chmod +x "${BIN_DIR}/about-this-mac"
+run_root ln -sf "${BIN_DIR}/about-this-mac" /usr/local/bin/about-this-mac 2>/dev/null || true
 
-NEW_HOSTNAME="MacBook-Neo"
-sudo hostnamectl set-hostname "$NEW_HOSTNAME" 2>/dev/null || true
-echo "$NEW_HOSTNAME" | sudo tee /etc/hostname > /dev/null 2>/dev/null || true
-sudo sed -i "s/127\.0\.1\.1.*/127.0.1.1\t$NEW_HOSTNAME/g" /etc/hosts 2>/dev/null || true
+cat > "${BIN_DIR}/customize-mactahoe" << EOF
+#!/usr/bin/env bash
+case "\${1:-}" in
+    dark)
+        xfconf-query -c xsettings -p /Net/ThemeName -s "${GTK_THEME_DARK}" 2>/dev/null || true
+        xfconf-query -c xfwm4 -p /general/theme -s "${GTK_THEME_DARK}" 2>/dev/null || true
+        if [[ -n "${KVANTUM_THEME_DARK}" && -d "\${HOME}/.config/Kvantum" ]]; then
+            printf '[General]\ntheme=${KVANTUM_THEME_DARK}\n' > "\${HOME}/.config/Kvantum/kvantum.kvconfig"
+        fi
+        echo "✓ Modo oscuro (${GTK_THEME_DARK}) y Kvantum aplicados."
+        ;;
+    light)
+        xfconf-query -c xsettings -p /Net/ThemeName -s "${GTK_THEME_LIGHT}" 2>/dev/null || true
+        xfconf-query -c xfwm4 -p /general/theme -s "${GTK_THEME_LIGHT}" 2>/dev/null || true
+        if [[ -n "${KVANTUM_THEME_LIGHT}" && -d "\${HOME}/.config/Kvantum" ]]; then
+            printf '[General]\ntheme=${KVANTUM_THEME_LIGHT}\n' > "\${HOME}/.config/Kvantum/kvantum.kvconfig"
+        fi
+        echo "✓ Modo claro (${GTK_THEME_LIGHT}) y Kvantum aplicados."
+        ;;
+    *)
+        echo "Uso: customize-mactahoe [dark | light]"
+        ;;
+esac
+EOF
+chmod +x "${BIN_DIR}/customize-mactahoe"
+run_root ln -sf "${BIN_DIR}/customize-mactahoe" /usr/local/bin/customize-mactahoe 2>/dev/null || true
 
-echo -e "${GREEN}   ✓ Spotlight, Acerca de este Mac y Hostname ($NEW_HOSTNAME) listos${NC}"
+if [[ "${SET_HOSTNAME}" == "true" ]]; then
+    CURRENT_HOST="$(hostname)"
+    case "${CURRENT_HOST}" in
+        *mint*|*ubuntu*|*debian*|*zorin*)
+            run_root hostnamectl set-hostname "MacBook-Neo" 2>/dev/null || true
+            echo "MacBook-Neo" | run_root tee /etc/hostname >/dev/null 2>&1 || true
+            run_root sed -i "s/^127\.0\.1\.1.*/127.0.1.1\tMacBook-Neo/" /etc/hosts 2>/dev/null || true
+            log_ok "Hostname cambiado a MacBook-Neo (--set-hostname)."
+            ;;
+        *)
+            log_info "Hostname actual (${CURRENT_HOST}) conservado."
+            ;;
+    esac
+else
+    log_info "Hostname sin cambios (usa --set-hostname para renombrarlo a MacBook-Neo)."
+fi
 
-# =============================================================================
-# PASO 10: ATAJOS DE TECLADO, TERMINAL Y GESTOS FUSUMA
-# =============================================================================
-echo -e "\n${YELLOW}⌨️  [10/12] Configurando Atajos de Teclado, Terminal y Gestos...${NC}"
+# ==============================================================================
+# FASE 12: ATAJOS, TERMINAL, FUSUMA.SERVICE Y UNINSTALL.SH PROPIO
+# ==============================================================================
+log_info "=== [12/13] Configurando atajos macOS, Terminal, Fusuma y desinstalador ==="
 
-cat > "$REAL_HOME/.local/bin/macos-center-window" << 'EOF'
+cat > "${BIN_DIR}/macos-center-window" << 'EOF'
 #!/usr/bin/env bash
 WIN_ID=$(xdotool getactivewindow 2>/dev/null)
 [ -z "$WIN_ID" ] && exit 0
 eval "$(xdotool getwindowgeometry --shell "$WIN_ID")"
-SCREEN_W=$(xdpyinfo | awk '/dimensions:/ {split($2,a,"x"); print a[1]}')
-SCREEN_H=$(xdpyinfo | awk '/dimensions:/ {split($2,a,"x"); print a[2]}')
+SCREEN_W=$(xdpyinfo 2>/dev/null | awk '/dimensions:/ {split($2,a,"x"); print a[1]}')
+SCREEN_H=$(xdpyinfo 2>/dev/null | awk '/dimensions:/ {split($2,a,"x"); print a[2]}')
+[ -z "$SCREEN_W" ] && exit 0
 NEW_X=$(( (SCREEN_W - WIDTH) / 2 ))
 NEW_Y=$(( (SCREEN_H - HEIGHT) / 2 ))
 wmctrl -i -r "$WIN_ID" -b remove,maximized_vert,maximized_horz
 xdotool windowmove "$WIN_ID" "$NEW_X" "$NEW_Y"
 EOF
 
-cat > "$REAL_HOME/.local/bin/macos-spotlight" << 'EOF'
+cat > "${BIN_DIR}/macos-spotlight" << 'EOF'
 #!/usr/bin/env bash
-if command -v rofi >/dev/null 2>&1; then
+SPOT="${HOME}/.local/share/rofi-spotlight/rofi-spotlight.sh"
+CONF="${HOME}/.local/share/rofi-spotlight/rofi.rasi"
+if command -v rofi >/dev/null 2>&1 && [ -x "$SPOT" ] && [ -f "$CONF" ]; then
+    rofi -modi "Global Search:${SPOT}" -show "Global Search" -config "$CONF"
+elif command -v rofi >/dev/null 2>&1; then
     rofi -show drun
 else
     xfce4-popup-whiskermenu
 fi
 EOF
+chmod +x "${BIN_DIR}/macos-"*
 
-cat > "$REAL_HOME/.local/bin/macos-quit-app" << 'EOF'
-#!/usr/bin/env bash
-WIN_ID=$(xdotool getactivewindow 2>/dev/null)
-[ -z "$WIN_ID" ] && exit 0
-WIN_PID=$(xdotool getwindowpid "$WIN_ID" 2>/dev/null)
-wmctrl -ic "$WIN_ID"
-if [ -n "$WIN_PID" ] && [ "$WIN_PID" -gt 100 ]; then
-    sleep 0.3
-    kill -15 "$WIN_PID" 2>/dev/null || true
-fi
-EOF
-chmod +x "$REAL_HOME/.local/bin/macos-"*
-
-xfconf_set "xfce4-keyboard-shortcuts" "/commands/custom/<Primary>space" "string" "$REAL_HOME/.local/bin/macos-spotlight"
-xfconf_set "xfce4-keyboard-shortcuts" "/commands/custom/<Super>i" "string" "$REAL_HOME/.local/bin/about-this-mac"
-xfconf_set "xfce4-keyboard-shortcuts" "/commands/custom/<Super>c" "string" "$REAL_HOME/.local/bin/macos-center-window"
-xfconf_set "xfce4-keyboard-shortcuts" "/commands/custom/<Super>q" "string" "$REAL_HOME/.local/bin/macos-quit-app"
+xfconf_set "xfce4-keyboard-shortcuts" "/commands/custom/<Primary>space" "string" "${BIN_DIR}/macos-spotlight"
+xfconf_set "xfce4-keyboard-shortcuts" "/commands/custom/<Super>i" "string" "${BIN_DIR}/about-this-mac"
+xfconf_set "xfce4-keyboard-shortcuts" "/commands/custom/<Super>c" "string" "${BIN_DIR}/macos-center-window"
 xfconf_set "xfce4-keyboard-shortcuts" "/commands/custom/Super_L" "string" "xfce4-popup-whiskermenu"
 xfconf_set "xfce4-keyboard-shortcuts" "/commands/custom/<Super>e" "string" "exo-open --launch FileManager"
 xfconf_set "xfce4-keyboard-shortcuts" "/commands/custom/<Primary><Alt>t" "string" "xfce4-terminal"
 xfconf_set "xfce4-keyboard-shortcuts" "/commands/custom/<Primary><Alt>Escape" "string" "xkill"
 xfconf_set "xfce4-keyboard-shortcuts" "/commands/custom/<Super>l" "string" "light-locker-command -l"
 
+# <Super>q usa cierre nativo de ventana (evita kill -15 sobre apps multi-ventana)
+xfconf_set "xfce4-keyboard-shortcuts" "/xfwm4/custom/<Super>q" "string" "close_window_key"
 xfconf_set "xfce4-keyboard-shortcuts" "/xfwm4/custom/<Super>m" "string" "hide_window_key"
 xfconf_set "xfce4-keyboard-shortcuts" "/xfwm4/custom/<Super>Up" "string" "maximize_window_key"
 xfconf_set "xfce4-keyboard-shortcuts" "/xfwm4/custom/<Super>d" "string" "show_desktop_key"
@@ -707,85 +1145,133 @@ xfconf_set "xfce4-keyboard-shortcuts" "/xfwm4/custom/<Super>1" "string" "workspa
 xfconf_set "xfce4-keyboard-shortcuts" "/xfwm4/custom/<Super>2" "string" "workspace_2_key"
 xfconf_set "xfce4-keyboard-shortcuts" "/xfwm4/custom/<Super>3" "string" "workspace_3_key"
 
-mkdir -p "$REAL_HOME/.config/xfce4/terminal"
-cat > "$REAL_HOME/.config/xfce4/terminal/terminalrc" << 'EOF'
-[Configuration]
+write_managed_file "${REAL_HOME}/.config/xfce4/terminal/terminalrc" '[Configuration]
 FontName=SF Mono Regular 11
 ColorForeground=#e6e6e6
 ColorBackground=#1e1e1e
 ColorBold=#ffffff
 MiscCursorShape=TERMINAL_CURSOR_SHAPE_IBEAM
-MiscCursorBlinks=FALSE
-EOF
+MiscCursorBlinks=FALSE'
 
-sudo usermod -aG input "$REAL_USER" 2>/dev/null || true
-mkdir -p "$REAL_HOME/.config/fusuma"
-cat > "$REAL_HOME/.config/fusuma/config.yml" << 'EOF'
-swipe:
+run_root usermod -aG input "${REAL_USER}" 2>/dev/null || true
+if command -v gem >/dev/null 2>&1 && ! command -v fusuma >/dev/null 2>&1; then
+    run_root gem install fusuma --no-document >/dev/null 2>&1 || true
+fi
+preserve_or_write "${REAL_HOME}/.config/fusuma/config.yml" 'swipe:
   3:
     left:
-      command: 'xdotool key ctrl+alt+Right'
+      command: "xdotool key ctrl+alt+Right"
     right:
-      command: 'xdotool key ctrl+alt+Left'
+      command: "xdotool key ctrl+alt+Left"
     up:
-      command: 'xdotool key super+d'
+      command: "xdotool key super+d"
     down:
-      command: 'xdotool key super+d'
+      command: "xdotool key super+d"'
+FUSUMA_BIN="$(command -v fusuma 2>/dev/null || true)"
+if [[ -n "${FUSUMA_BIN}" && "${SESSION_TYPE}" != "wayland" ]]; then
+    FUSUMA_REAL="$(readlink -f "${FUSUMA_BIN}" 2>/dev/null || echo "${FUSUMA_BIN}")"
+    write_managed_file "${REAL_HOME}/.config/systemd/user/fusuma.service" "[Unit]
+Description=Fusuma (multitouch gesture recognizer)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=${FUSUMA_REAL}
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target"
+    run_as_user systemctl --user daemon-reload 2>/dev/null || true
+    run_as_user systemctl --user enable --now fusuma.service 2>/dev/null || true
+fi
+
+# Desinstalador propio
+cat > "${WORKDIR}/uninstall.sh" << 'EOF'
+#!/usr/bin/env bash
+set -u
+echo "=== Desinstalando MacXFCE Unificado ==="
+systemctl --user disable --now macos-day-night.timer fusuma.service >/dev/null 2>&1 || true
+rm -f "${HOME}/.config/systemd/user/macos-day-night.service" \
+      "${HOME}/.config/systemd/user/macos-day-night.timer" \
+      "${HOME}/.config/systemd/user/fusuma.service"
+systemctl --user daemon-reload >/dev/null 2>&1 || true
+
+rm -f "${HOME}/.config/autostart/macos-startup-chime.desktop" \
+      "${HOME}/.config/autostart/localsend.desktop" \
+      "${HOME}/.config/autostart/plank.desktop"
+rm -f "${HOME}/.local/bin/about-this-mac" \
+      "${HOME}/.local/bin/customize-mactahoe" \
+      "${HOME}/.local/bin/macos-day-night-xfce" \
+      "${HOME}/.local/bin/macos-center-window" \
+      "${HOME}/.local/bin/macos-spotlight"
+sudo rm -f /usr/local/bin/about-this-mac /usr/local/bin/customize-mactahoe 2>/dev/null || true
+rm -rf "${HOME}/.config/Kvantum/MacTahoe"* "${HOME}/.config/Kvantum/WhiteSur"*
+sudo rm -rf /usr/share/Kvantum/MacTahoe* /usr/share/Kvantum/WhiteSur* 2>/dev/null || true
+rm -f "${HOME}/.config/Kvantum/kvantum.kvconfig" "${HOME}/.config/qt5ct/qt5ct.conf" "${HOME}/.config/qt6ct/qt6ct.conf"
+sudo sed -i '/^QT_STYLE_OVERRIDE=kvantum$/d' /etc/environment 2>/dev/null || true
+sudo sed -i '/^QT_QPA_PLATFORMTHEME=qt5ct$/d' /etc/environment 2>/dev/null || true
+
+LATEST="$(ls -1d "${HOME}/.macos-theme-setup/backups/"* 2>/dev/null | sort | tail -n 1 || true)"
+if [[ -n "${LATEST}" && -x "${LATEST}/restore.sh" ]]; then
+    bash "${LATEST}/restore.sh"
+fi
+echo "Desinstalación interna de XFCE completada."
 EOF
+chmod +x "${WORKDIR}/uninstall.sh"
 
-echo -e "${GREEN}   ✓ Atajos, Terminal y Gestos configurados${NC}"
+# Permisos acotados a las rutas gestionadas
+run_root chown -R "${REAL_USER}:${REAL_GID}" \
+    "${WORKDIR}" "${REAL_HOME}/.themes" "${REAL_HOME}/.icons" \
+    "${REAL_HOME}/.local/share/backgrounds" "${REAL_HOME}/.local/share/applications" \
+    "${REAL_HOME}/.local/share/plank" "${REAL_HOME}/.local/share/rofi-spotlight" \
+    "${REAL_HOME}/.local/share/sounds/bigsur" "${REAL_HOME}/.local/bin" \
+    "${REAL_HOME}/.config/rofi" "${REAL_HOME}/.config/fusuma" \
+    "${REAL_HOME}/.config/iptvnator" "${REAL_HOME}/.config/autostart" \
+    "${REAL_HOME}/.config/fontconfig" "${REAL_HOME}/.config/Kvantum" \
+    "${REAL_HOME}/.config/qt5ct" "${REAL_HOME}/.config/qt6ct" \
+    "${REAL_HOME}/.config/xfce4/panel" "${REAL_HOME}/.config/xfce4/terminal" \
+    "${REAL_HOME}/.config/gtk-3.0" "${REAL_HOME}/.gtkrc-2.0" 2>/dev/null || true
 
-# =============================================================================
-# PASO 11: PERMISOS DEFINITIVOS Y CACHÉ DE ICONOS
-# =============================================================================
-echo -e "\n${YELLOW}🔒 [11/12] Restaurando propiedad de configuración al usuario y actualizando cachés...${NC}"
+run_root gtk-update-icon-cache -f "/usr/share/icons/${ICON_THEME_NAME}" 2>/dev/null || true
+run_root gtk-update-icon-cache -f "${REAL_HOME}/.local/share/icons/hicolor" 2>/dev/null || true
 
-sudo chown -R "$REAL_USER:$REAL_GID" "$REAL_HOME/.local" "$REAL_HOME/.config" "$REAL_HOME/.cache" "$REAL_HOME/.themes" "$REAL_HOME/.icons" "$REAL_HOME/.gtkrc-2.0" "$WORKDIR" 2>/dev/null || true
-chmod -R u+rwX "$REAL_HOME/.config/xfce4" "$REAL_HOME/.local" 2>/dev/null || true
+date "+%Y-%m-%d" > "${WORKDIR}/.installed_version"
+chown "${REAL_USER}:${REAL_GID}" "${WORKDIR}/.installed_version" 2>/dev/null || true
 
-sudo gtk-update-icon-cache -f "/usr/share/icons/$ICON_THEME_NAME" 2>/dev/null || true
-sudo gtk-update-icon-cache -f "$REAL_HOME/.local/share/icons/hicolor" 2>/dev/null || true
+# ==============================================================================
+# FASE 13: RECARGA SEGURA (XFDESKTOP, XFSETTINGS, XFWM4, PANEL Y PLANK)
+# ==============================================================================
+log_info "=== [13/13] Aplicando cambios en vivo ==="
+if [[ "${SESSION_TYPE}" != "wayland" ]]; then
+    pkill -u "${REAL_USER}" -f xfconfd 2>/dev/null || true
+    run_as_user xfdesktop --quit 2>/dev/null || true
+    sleep 1
+    run_as_user nohup xfdesktop >/dev/null 2>&1 &
+    sleep 2
+    for prop in $(run_as_user xfconf-query -c xfce4-desktop -p /backdrop -l 2>/dev/null | grep -E "last-image|image-path" || true); do
+        run_as_user xfconf-query -c xfce4-desktop -p "${prop}" -s "/usr/share/xfce4/backdrops/macos-day.jpg" 2>/dev/null || true
+    done
+    for style in $(run_as_user xfconf-query -c xfce4-desktop -p /backdrop -l 2>/dev/null | grep "image-style" || true); do
+        run_as_user xfconf-query -c xfce4-desktop -p "${style}" -s 5 2>/dev/null || \
+        run_as_user xfconf-query -c xfce4-desktop -p "${style}" -n -t int -s 5 2>/dev/null || true
+    done
+    run_as_user "${BIN_DIR}/macos-day-night-xfce" 2>/dev/null || true
+    run_as_user xfdesktop --reload 2>/dev/null || true
+    run_as_user xfsettingsd --replace >/dev/null 2>&1 &
+    sleep 1
+    run_as_user xfwm4 --replace >/dev/null 2>&1 &
+    sleep 1
+    run_as_user xfce4-panel -r >/dev/null 2>&1 || true
+    pkill plank 2>/dev/null || true
+    sleep 1
+    run_as_user nohup plank >/dev/null 2>&1 &
+else
+    log_warn "Sesión Wayland: cierra sesión y vuelve a entrar para aplicar todos los cambios."
+fi
 
-# =============================================================================
-# PASO 12: RECARGA DE XFDESKTOP (FONDO), XFSETTINGS, XFWM4, PANEL Y PLANK
-# =============================================================================
-echo -e "\n${YELLOW}🔄 [12/12] Reiniciando xfdesktop, xfsettingsd, xfwm4 y Plank en vivo...${NC}"
-
-# Reiniciar xfconfd y xfdesktop como el usuario real para eliminar el fondo negro y desbloquear el selector
-pkill -u "$REAL_USER" -f xfconfd 2>/dev/null || true
-run_as_user xfdesktop --quit 2>/dev/null || true
-sleep 1
-run_as_user nohup xfdesktop >/dev/null 2>&1 &
-sleep 2
-
-# Aplicar el fondo y el modo Zoom (image-style = 5) en todos los monitores y espacios de trabajo
-for prop in $(run_as_user xfconf-query -c xfce4-desktop -p /backdrop -l 2>/dev/null | grep -E "last-image|image-path" || true); do
-    run_as_user xfconf-query -c xfce4-desktop -p "$prop" -s "/usr/share/xfce4/backdrops/macos-day.jpg" 2>/dev/null || true
-done
-for style in $(run_as_user xfconf-query -c xfce4-desktop -p /backdrop -l 2>/dev/null | grep "image-style" || true); do
-    run_as_user xfconf-query -c xfce4-desktop -p "$style" -s 5 2>/dev/null || \
-    run_as_user xfconf-query -c xfce4-desktop -p "$style" -n -t int -s 5 2>/dev/null || true
-done
-
-run_as_user "$REAL_HOME/.local/bin/macos-day-night-xfce" 2>/dev/null || true
-run_as_user xfdesktop --reload 2>/dev/null || true
-
-# Reiniciar gestor de ajustes, ventanas, panel y Plank
-run_as_user xfsettingsd --replace >/dev/null 2>&1 &
-sleep 1
-run_as_user xfwm4 --replace >/dev/null 2>&1 &
-sleep 1
-run_as_user xfce4-panel -r >/dev/null 2>&1 || true
-
-pkill plank 2>/dev/null || true
-sleep 1
-run_as_user nohup plank >/dev/null 2>&1 &
-
-echo -e "\n${CYAN}╔══════════════════════════════════════════════════════════════════╗${NC}"
-echo -e "${CYAN}║         ✅ INSTALACIÓN XFCE COMPLETADA Y VERIFICADA (v4)         ║${NC}"
-echo -e "${CYAN}╚══════════════════════════════════════════════════════════════════╝${NC}"
-echo -e "   • ${GREEN}Tema GTK activo:${NC} $GTK_THEME_DARK"
-echo -e "   • ${GREEN}Tema de Iconos activo:${NC} $ICON_THEME_NAME"
-echo -e "   • ${GREEN}Tema de Cursor activo:${NC} $CURSOR_THEME_NAME"
-echo -e "   • ${GREEN}Tema de Sonido activo:${NC} bigsur"
-echo -e "   • ${GREEN}Fondo de pantalla:${NC} Reparado, activo en Zoom y desbloqueado en /usr/share/xfce4/backdrops\n"
+echo
+log_ok "Instalación XFCE completada. Respaldo y reversión: ${BACKUP_DIR}/restore.sh"
+log_info "Utilidad rápida: customize-mactahoe [dark | light]"
+log_info "Firefox (Safari-Theme-for-Firefox): instala Adaptive Light/Dark desde addons.mozilla.org y reinicia Firefox."
