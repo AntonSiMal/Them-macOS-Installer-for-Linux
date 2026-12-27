@@ -153,19 +153,22 @@ append_line_if_missing() {
 clone_or_update() {
     local repo_url="$1"
     local dest="$2"
-    local name
+    local name err_out
     name="$(basename "${dest}")"
+    mkdir -p "$(dirname "${dest}")"
+    run_root chown -R "${REAL_USER}:${REAL_GID}" "$(dirname "${dest}")" 2>/dev/null || true
     if [[ -d "${dest}/.git" ]]; then
         log_info "Actualizando ${name}..."
         if ! run_as_user git -C "${dest}" pull --ff-only >/dev/null 2>&1; then
             log_warn "No se pudo actualizar ${name}; usando copia local."
         fi
     else
+        [[ -d "${dest}" ]] && run_root rm -rf "${dest}" 2>/dev/null || true
         log_info "Clonando ${name}..."
-        if ! run_as_user git clone --depth=1 "${repo_url}" "${dest}" >/dev/null 2>&1; then
-            log_warn "Fallo al clonar ${repo_url}"
+        err_out="$(run_as_user git clone --depth=1 "${repo_url}" "${dest}" 2>&1)" || {
+            log_warn "Fallo al clonar ${repo_url}: $(printf '%s' "${err_out}" | tail -n 1)"
             return 1
-        fi
+        }
     fi
     return 0
 }
@@ -302,7 +305,7 @@ for arg in "$@"; do
         --cursor-mactahoe)  USE_MACTAHOE_CURSOR=true ;;
         -h|--help)
             cat <<EOF
-Uso: ./MacGNOME-unificado-corregido.sh [opciones]
+Uso: ./gnome.sh [opciones]
   --no-plymouth      Omite la instalación del tema de arranque Plymouth
   --with-liquid-glass Activa ryohsuke1231/liquid-glass (experimental; puede cerrar sesión en Wayland GNOME 46)
   --no-liquid-glass  Omite la extensión ryohsuke1231/liquid-glass (valor por defecto)
@@ -358,8 +361,7 @@ case "${DISTRO_ID}" in
     linuxmint)  log_warn "Linux Mint detectado; este script está optimizado para GNOME y no está validado en Mint." ;;
 esac
 if [[ "${SUPPORTED_DISTRO}" != "true" ]]; then
-    log_err "Distro/versión no validada: ${DISTRO_ID} ${DISTRO_VER} (Ubuntu/Pop!_OS >= 22.04, Debian >= 12 o Zorin OS >= 17)."
-    exit 1
+    log_warn "Distro/versión no validada oficialmente: ${DISTRO_ID} ${DISTRO_VER}. Continuando bajo tu responsabilidad (como gnome (1).sh)."
 fi
 
 if ! command -v gnome-shell >/dev/null 2>&1; then
@@ -587,9 +589,16 @@ PKGS=(
     gstreamer1.0-plugins-base gstreamer1.0-plugins-good
     gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav
 )
-wait_for_apt
-DEBIAN_FRONTEND=noninteractive run_root apt-get install -y -qq "${PKGS[@]}" >/dev/null 2>&1 || \
-    log_warn "Algunos paquetes opcionales no se instalaron en bloque; continuando."
+FAILED_PKGS=()
+for pkg in "${PKGS[@]}"; do
+    wait_for_apt
+    if ! DEBIAN_FRONTEND=noninteractive run_root apt-get install -y -qq "${pkg}" >/dev/null 2>&1; then
+        FAILED_PKGS+=("${pkg}")
+    fi
+done
+if [[ "${#FAILED_PKGS[@]}" -gt 0 ]]; then
+    log_warn "No se pudieron instalar estos paquetes opcionales: ${FAILED_PKGS[*]}"
+fi
 wait_for_apt
 DEBIAN_FRONTEND=noninteractive run_root apt-get install -y -qq libfuse2 >/dev/null 2>&1 || \
 DEBIAN_FRONTEND=noninteractive run_root apt-get install -y -qq libfuse2t64 >/dev/null 2>&1 || true
@@ -1100,15 +1109,15 @@ icon_theme=${ICON_THEME_NAME}
 style=kvantum
 
 [Fonts]
-fixed="SF Mono,11,-1,5,50,0,0,0,0,0"
-general="SF Pro Text,11,-1,5,50,0,0,0,0,0""
+fixed=\"SF Mono,11,-1,5,50,0,0,0,0,0\"
+general=\"SF Pro Text,11,-1,5,50,0,0,0,0,0\""
     write_managed_file "${REAL_HOME}/.config/qt6ct/qt6ct.conf" "[Appearance]
 icon_theme=${ICON_THEME_NAME}
 style=kvantum
 
 [Fonts]
-fixed="SF Mono,11,-1,5,50,0,0,0,0,0"
-general="SF Pro Text,11,-1,5,50,0,0,0,0,0""
+fixed=\"SF Mono,11,-1,5,50,0,0,0,0,0\"
+general=\"SF Pro Text,11,-1,5,50,0,0,0,0,0\""
     run_root chown -R "${REAL_USER}:${REAL_GID}" "${KVANTUM_DIR}" "${REAL_HOME}/.config/qt5ct" "${REAL_HOME}/.config/qt6ct" 2>/dev/null || true
     log_ok "Kvantum configurado con tema ${KVANTUM_THEME_DARK} (Qt5/Qt6)."
 else
