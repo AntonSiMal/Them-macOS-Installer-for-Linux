@@ -1226,15 +1226,63 @@ run_as_user gnome-extensions disable dash-to-dock@micxgx.gmail.com 2>/dev/null |
 run_as_user gnome-extensions disable app-menu-is-back@fthx 2>/dev/null || true
 run_as_user gnome-extensions disable zorin-taskbar@zorinos.com 2>/dev/null || true
 run_as_user gnome-extensions disable zorin-menu@zorinos.com 2>/dev/null || true
+run_as_user dconf write /org/gnome/shell/extensions/zorin-taskbar/panel-element-positions-monitors-sync true 2>/dev/null || true
+CURRENT_DISABLED="$(run_as_user gsettings get org.gnome.shell disabled-extensions 2>/dev/null || echo "[]")"
+UPDATED_DISABLED="$(python3 - "${CURRENT_DISABLED}" << 'PYDIS'
+import sys, ast
+raw = sys.argv[1].replace("@as ", "").strip()
+try:
+    lst = ast.literal_eval(raw) if raw else []
+except Exception:
+    lst = []
+for ext in ["ubuntu-dock@ubuntu.com", "dash-to-dock@micxgx.gmail.com", "app-menu-is-back@fthx", "zorin-taskbar@zorinos.com", "zorin-menu@zorinos.com"]:
+    if ext not in lst:
+        lst.append(ext)
+print(str(lst))
+PYDIS
+)"
+run_as_user gsettings set org.gnome.shell disabled-extensions "${UPDATED_DISABLED}" 2>/dev/null || true
 
-for ext in \
-    "user-theme@gnome-shell-extensions.gcampax.github.com" \
-    "compiz-alike-magic-lamp-effect@hermes83.github.com" \
-    "just-perfection-desktop@just-perfection" \
-    "logomenu@aryan_k" \
-    "window-title-is-back@fthx" \
-    "blur-my-shell@aunetx" \
-    "clipboard-indicator@tudmotu.com"; do
+CORE_EXTS=(
+    "user-theme@gnome-shell-extensions.gcampax.github.com"
+    "compiz-alike-magic-lamp-effect@hermes83.github.com"
+    "just-perfection-desktop@just-perfection"
+    "logomenu@aryan_k"
+    "window-title-is-back@fthx"
+    "blur-my-shell@aunetx"
+    "clipboard-indicator@tudmotu.com"
+)
+CURRENT_EXTS="$(run_as_user gsettings get org.gnome.shell enabled-extensions 2>/dev/null || echo "[]")"
+UPDATED_EXTS="$(python3 - "${CURRENT_EXTS}" "${USE_ZORIN_DASH}" "${SESSION_TYPE}" "${FILDEM_UUID}" "${LG_UUID}" "${CORE_EXTS[@]}" << 'PYEXT'
+import sys, ast
+raw = sys.argv[1].replace("@as ", "").strip()
+use_zorin = sys.argv[2] == "true"
+session_type = sys.argv[3]
+fildem_uuid = sys.argv[4]
+lg_uuid = sys.argv[5]
+core_exts = list(sys.argv[6:])
+try:
+    lst = ast.literal_eval(raw) if raw else []
+except Exception:
+    lst = []
+for old in ["ubuntu-dock@ubuntu.com", "dash-to-dock@micxgx.gmail.com", "app-menu-is-back@fthx", "zorin-taskbar@zorinos.com", "zorin-menu@zorinos.com"]:
+    if old in lst:
+        lst.remove(old)
+if session_type != "x11" and fildem_uuid in lst:
+    lst.remove(fildem_uuid)
+elif session_type == "x11" and fildem_uuid:
+    core_exts.append(fildem_uuid)
+if lg_uuid:
+    core_exts.append(lg_uuid)
+core_exts.append("zorin-dash@zorinos.com" if use_zorin else "dash2dock-lite@icedman.github.com")
+for ext in core_exts:
+    if ext and ext not in lst:
+        lst.append(ext)
+print(str(lst))
+PYEXT
+)"
+run_as_user gsettings set org.gnome.shell enabled-extensions "${UPDATED_EXTS}" 2>/dev/null || true
+for ext in "${CORE_EXTS[@]}"; do
     run_as_user gnome-extensions enable "${ext}" 2>/dev/null || true
 done
 if [[ "${SESSION_TYPE}" == "x11" ]]; then
@@ -1252,6 +1300,7 @@ run_as_user gsettings set org.gnome.desktop.interface clock-show-weekday true 2>
 run_as_user gsettings set org.gnome.desktop.interface clock-show-date true 2>/dev/null || true
 run_as_user gsettings set org.gnome.desktop.interface clock-show-seconds false 2>/dev/null || true
 # Anclar el reloj en el extremo derecho absoluto (como macOS Tahoe)
+run_as_user dconf write /org/gnome/shell/extensions/just-perfection/panel-position 0 2>/dev/null || true
 run_as_user dconf write /org/gnome/shell/extensions/just-perfection/clock-menu-position 1 2>/dev/null || true
 run_as_user dconf write /org/gnome/shell/extensions/just-perfection/clock-menu-position-offset 20 2>/dev/null || true
 run_as_user dconf write /org/gnome/shell/extensions/just-perfection/activities-button false 2>/dev/null || true
@@ -1274,8 +1323,16 @@ run_as_user dconf write /org/gnome/shell/extensions/blur-my-shell/popup/blur fal
 
 if [[ "${USE_ZORIN_DASH}" == "true" ]]; then
     run_as_user gnome-extensions enable zorin-dash@zorinos.com 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash dock-position 'BOTTOM' 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash extend-height false 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash dock-fixed false 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash autohide true 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash dash-max-icon-size 44 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash show-apps-at-top true 2>/dev/null || true
     run_as_user gsettings set org.gnome.shell.extensions.zorin-dash animate-show-apps true 2>/dev/null || true
     run_as_user gsettings set org.gnome.shell.extensions.zorin-dash show-trash true 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash transparency-mode 'FIXED' 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash background-opacity 0.5 2>/dev/null || true
 else
     run_as_user gnome-extensions enable dash2dock-lite@icedman.github.com 2>/dev/null || true
     D2D="/org/gnome/shell/extensions/dash2dock-lite"
