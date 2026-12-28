@@ -644,11 +644,29 @@ write_managed_file "${REAL_HOME}/.config/fontconfig/fonts.conf" '<?xml version="
   </match>
 </fontconfig>'
 
+if ! fc-list : family 2>/dev/null | grep -qi 'SF Mono'; then
+    log_info "Instalando fuente SF Mono..."
+    if clone_or_update "https://github.com/supercomputra/SF-Mono-Font.git" "${SRC_DIR}/SF-Mono-Font"; then
+        run_root find "${SRC_DIR}/SF-Mono-Font" -type f \( -iname "*.otf" -o -iname "*.ttf" \) -exec cp -f {} "${FONT_DIR}/" \; 2>/dev/null || true
+    fi
+fi
+
 run_root fc-cache -f >/dev/null 2>&1 || true
-run_as_user gsettings set org.gnome.desktop.interface font-name 'SF Pro Text 11' 2>/dev/null || true
-run_as_user gsettings set org.gnome.desktop.interface document-font-name 'New York Medium 11' 2>/dev/null || true
-run_as_user gsettings set org.gnome.desktop.interface monospace-font-name 'SF Mono Regular 11' 2>/dev/null || true
-run_as_user gsettings set org.gnome.desktop.wm.preferences titlebar-font 'SF Pro Text Bold 11' 2>/dev/null || true
+
+UI_FONT_FAMILY="$(fc-list : family 2>/dev/null | grep -iE '^SF Pro Text$' | head -n1 || true)"
+[[ -z "${UI_FONT_FAMILY}" ]] && UI_FONT_FAMILY="$(fc-list : family 2>/dev/null | grep -iE '^SF Pro$' | head -n1 || true)"
+UI_FONT_FAMILY="${UI_FONT_FAMILY:-SF Pro}"
+
+DOC_FONT_FAMILY="$(fc-list : family 2>/dev/null | grep -iE '^New York$' | head -n1 || true)"
+DOC_FONT_FAMILY="${DOC_FONT_FAMILY:-New York}"
+
+MONO_FONT_FAMILY="$(fc-list : family 2>/dev/null | grep -iE '^SF Mono$' | head -n1 || true)"
+MONO_FONT_FAMILY="${MONO_FONT_FAMILY:-SF Mono}"
+
+run_as_user gsettings set org.gnome.desktop.interface font-name "${UI_FONT_FAMILY} 11" 2>/dev/null || true
+run_as_user gsettings set org.gnome.desktop.interface document-font-name "${DOC_FONT_FAMILY} 11" 2>/dev/null || true
+run_as_user gsettings set org.gnome.desktop.interface monospace-font-name "${MONO_FONT_FAMILY} 11" 2>/dev/null || true
+run_as_user gsettings set org.gnome.desktop.wm.preferences titlebar-font "${UI_FONT_FAMILY} Bold 11" 2>/dev/null || true
 run_as_user gsettings set org.gnome.desktop.interface font-antialiasing 'rgba' 2>/dev/null || true
 run_as_user gsettings set org.gnome.desktop.interface font-hinting 'slight' 2>/dev/null || true
 log_ok "Fuentes Apple activadas."
@@ -872,16 +890,18 @@ NEW_CSS = """
     icon-size: 14px !important;
     padding: 0 4px !important;
 }
+#panel #panelActivities,
 #panel #panelActivities.panel-button {
-    background-image: url("file:///usr/share/pixmaps/apple-logo.svg") !important;
-    background-repeat: no-repeat !important;
-    background-position: center center !important;
-    background-size: 14px 14px !important;
-    width: 36px !important;
-    min-width: 36px !important;
-    padding: 0px 6px !important;
+    width: 0px !important;
+    min-width: 0px !important;
+    max-width: 0px !important;
+    height: 0px !important;
+    padding: 0px !important;
+    margin: 0px !important;
+    background-image: none !important;
     background-color: transparent !important;
     color: transparent !important;
+    opacity: 0 !important;
 }
 #panel #panelActivities.panel-button *,
 #panel #panelActivities.panel-button .workspace-dots,
@@ -949,12 +969,21 @@ EOF
 
 GTK_THEME_DARK="MacTahoe-Dark"
 GTK_THEME_LIGHT="MacTahoe-Light"
-for t in "MacTahoe-Dark" "MacTahoe-dark" "WhiteSur-Dark" "WhiteSur-dark"; do
+for t in "MacTahoe-Dark-alt" "MacTahoe-Dark" "MacTahoe-dark" "MacTahoe-Dark-solid-alt" "WhiteSur-Dark-alt" "WhiteSur-Dark" "WhiteSur-dark"; do
     [[ -d "${REAL_HOME}/.themes/${t}" || -d "/usr/share/themes/${t}" ]] && { GTK_THEME_DARK="${t}"; break; }
 done
-for t in "MacTahoe-Light" "MacTahoe-light" "WhiteSur-Light" "WhiteSur-light"; do
+for t in "MacTahoe-Light-alt" "MacTahoe-Light" "MacTahoe-light" "MacTahoe-Light-solid-alt" "WhiteSur-Light-alt" "WhiteSur-Light" "WhiteSur-light"; do
     [[ -d "${REAL_HOME}/.themes/${t}" || -d "/usr/share/themes/${t}" ]] && { GTK_THEME_LIGHT="${t}"; break; }
 done
+# Respaldo con comodín si las variantes usan otro sufijo
+if [[ ! -d "${REAL_HOME}/.themes/${GTK_THEME_DARK}" && ! -d "/usr/share/themes/${GTK_THEME_DARK}" ]]; then
+    _FOUND_DARK="$(find "${REAL_HOME}/.themes" /usr/share/themes -maxdepth 1 -type d \( -iname "MacTahoe*Dark*" -o -iname "WhiteSur*Dark*" \) ! -iname "*hdpi*" -printf "%f\n" 2>/dev/null | sort | head -n 1 || true)"
+    [[ -n "${_FOUND_DARK}" ]] && GTK_THEME_DARK="${_FOUND_DARK}"
+fi
+if [[ ! -d "${REAL_HOME}/.themes/${GTK_THEME_LIGHT}" && ! -d "/usr/share/themes/${GTK_THEME_LIGHT}" ]]; then
+    _FOUND_LIGHT="$(find "${REAL_HOME}/.themes" /usr/share/themes -maxdepth 1 -type d \( -iname "MacTahoe*Light*" -o -iname "WhiteSur*Light*" \) ! -iname "*hdpi*" -printf "%f\n" 2>/dev/null | sort | head -n 1 || true)"
+    [[ -n "${_FOUND_LIGHT}" ]] && GTK_THEME_LIGHT="${_FOUND_LIGHT}"
+fi
 
 if clone_or_update "https://github.com/vinceliuice/MacTahoe-icon-theme.git" "${SRC_DIR}/MacTahoe-icon-theme" || \
    clone_or_update "https://github.com/vinceliuice/WhiteSur-icon-theme.git" "${SRC_DIR}/MacTahoe-icon-theme"; then
@@ -1019,14 +1048,14 @@ ACCENT_CSS = """
 selection { background-color: #0A84FF; color: #FFFFFF; }
 """
 BORDERS_CSS = """
-/* MACOS_THIN_BORDERS: Bordes finos (1px) y barras compactas estilo macOS */
+/* MACOS_THIN_BORDERS: Bordes finos (1px) y barras compactas estilo macOS (sin !important para GTK3/4) */
 window.csd, window.csd decoration, window.solid-csd decoration {
-    border: 1px solid rgba(255, 255, 255, 0.14) !important;
-    outline: none !important;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(0, 0, 0, 0.35) !important;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    outline: none;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(0, 0, 0, 0.35);
 }
-headerbar, .titlebar { min-height: 32px !important; padding-top: 0px !important; padding-bottom: 0px !important; }
-headerbar button, .titlebar button { margin-top: 2px !important; margin-bottom: 2px !important; }
+headerbar, .titlebar { min-height: 32px; padding-top: 0px; padding-bottom: 0px; }
+headerbar button, .titlebar button { margin-top: 2px; margin-bottom: 2px; }
 """
 for rel in [".config/gtk-3.0/gtk.css", ".config/gtk-4.0/gtk.css"]:
     path = os.path.join(real_home, rel)
@@ -1862,14 +1891,14 @@ accent_css = """
 selection { background-color: #0A84FF; color: #FFFFFF; }
 """
 borders_css = """
-/* MACOS_THIN_BORDERS: Bordes finos (1px) y barras compactas estilo macOS */
+/* MACOS_THIN_BORDERS: Bordes finos (1px) y barras compactas estilo macOS (sin !important para GTK3/4) */
 window.csd, window.csd decoration, window.solid-csd decoration {
-    border: 1px solid rgba(255, 255, 255, 0.14) !important;
-    outline: none !important;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(0, 0, 0, 0.35) !important;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    outline: none;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(0, 0, 0, 0.35);
 }
-headerbar, .titlebar { min-height: 32px !important; padding-top: 0px !important; padding-bottom: 0px !important; }
-headerbar button, .titlebar button { margin-top: 2px !important; margin-bottom: 2px !important; }
+headerbar, .titlebar { min-height: 32px; padding-top: 0px; padding-bottom: 0px; }
+headerbar button, .titlebar button { margin-top: 2px; margin-bottom: 2px; }
 """
 for rel in [".config/gtk-3.0/gtk.css", ".config/gtk-4.0/gtk.css"]:
     path = os.path.join(home, rel)
