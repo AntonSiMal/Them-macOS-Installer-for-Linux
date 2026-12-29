@@ -47,6 +47,19 @@ LOG_FILE="${WORKDIR}/install_${BACKUP_STAMP}.log"
 mkdir -p "${SRC_DIR}" "${BACKUP_DIR}"
 chown -R "${REAL_USER}:${REAL_GID}" "${WORKDIR}" 2>/dev/null || true
 
+# Gestión y limpieza automática de directorios temporales
+TMP_CLEANUP_DIRS=()
+register_tmp_dir() {
+    [[ -n "${1:-}" ]] && TMP_CLEANUP_DIRS+=("$1")
+}
+cleanup_tmp() {
+    local d
+    for d in "${TMP_CLEANUP_DIRS[@]:-}"; do
+        [[ -n "${d}" && -d "${d}" ]] && rm -rf "${d}"
+    done
+}
+trap cleanup_tmp EXIT
+
 # Captura real de D-Bus / DISPLAY / Wayland desde gnome-shell (soporta sudo)
 GNOME_PID=""
 for proc in gnome-shell gsd-xsettings nautilus gnome-session-binary; do
@@ -292,6 +305,7 @@ INSTALL_GDM=false
 ENABLE_DYNAMIC_HD=false
 SET_HOSTNAME=false
 USE_MACTAHOE_CURSOR=false
+KEEP_FIREFOX=false
 
 for arg in "$@"; do
     case "${arg}" in
@@ -303,6 +317,7 @@ for arg in "$@"; do
         --dynamic-hd)       ENABLE_DYNAMIC_HD=true ;;
         --set-hostname)     SET_HOSTNAME=true ;;
         --cursor-mactahoe)  USE_MACTAHOE_CURSOR=true ;;
+        --keep-firefox)     KEEP_FIREFOX=true ;;
         -h|--help)
             cat <<EOF
 Uso: ./gnome.sh [opciones]
@@ -314,6 +329,7 @@ Uso: ./gnome.sh [opciones]
   --dynamic-hd       Clona saint-13/Linux_Dynamic_Wallpapers y activa Night Shift
   --set-hostname     Cambia el hostname del equipo a MacBook-Pro (opt-in)
   --cursor-mactahoe  Usa el cursor nativo de MacTahoe en lugar de WhiteSur-cursors
+  --keep-firefox     Conserva el Firefox actual (sin desinstalación previa) y aplica el tema Safari
 EOF
             exit 0
             ;;
@@ -699,6 +715,23 @@ if clone_or_update "https://github.com/vinceliuice/MacTahoe-gtk-theme.git" "${SR
 
         if [[ -f "./tweaks.sh" ]]; then
             [[ "${INSTALL_GDM}" == "true" ]] && run_root bash ./tweaks.sh -g -i apple -t blue >/dev/null 2>&1 || true
+            # Quitar el logotipo "ZORIN" de la pantalla de inicio de sesión (GDM)
+            if [[ -d /etc/gdm3 || -f /etc/gdm3/greeter.dconf-defaults ]]; then
+                log_info "Quitando el logotipo de Zorin en la pantalla de inicio de sesión (GDM)..."
+                if [[ -f /etc/gdm3/greeter.dconf-defaults ]]; then
+                    run_root cp -a /etc/gdm3/greeter.dconf-defaults "${BACKUP_DIR}/greeter.dconf-defaults.bak" 2>/dev/null || true
+                    run_root sed -i "s|^logo=.*zorin.*|logo=''|I" /etc/gdm3/greeter.dconf-defaults 2>/dev/null || true
+                    if [[ "${INSTALL_GDM}" != "true" ]]; then
+                        run_root sed -i "s|^logo=.*|logo=''|" /etc/gdm3/greeter.dconf-defaults 2>/dev/null || true
+                    fi
+                fi
+                if [[ "${INSTALL_GDM}" != "true" ]]; then
+                    run_root mkdir -p /etc/dconf/db/gdm.d
+                    printf "[org/gnome/login-screen]\nlogo=''\n" | run_root tee /etc/dconf/db/gdm.d/01-no-logo >/dev/null
+                fi
+                run_root dconf update 2>/dev/null || true
+                log_ok "Logotipo de Zorin desactivado en GDM (respaldo en ${BACKUP_DIR}/greeter.dconf-defaults.bak)."
+            fi
             if command -v flatpak >/dev/null 2>&1; then
                 run_as_user bash ./tweaks.sh -F >/dev/null 2>&1 || true
                 run_root flatpak override --filesystem=xdg-config/gtk-3.0 2>/dev/null || true
@@ -706,83 +739,117 @@ if clone_or_update "https://github.com/vinceliuice/MacTahoe-gtk-theme.git" "${SR
             fi
             run_root bash ./tweaks.sh -s >/dev/null 2>&1 || true
             # ------------------------------------------------------------------
-            # Firefox limpio: desinstalar TODAS las variantes y rastros previos
-            # (.deb, Snap, Flatpak, AppImage, perfiles y cachés), luego instalar
-            # Firefox nativo (.deb oficial de Mozilla) y aplicar Safari-Theme.
+            # Respaldo de perfiles Firefox (chrome/ y user.js) en todas las rutas
+            # antes de cualquier limpieza o instalación de tema Safari.
             # ------------------------------------------------------------------
-            log_warn "Eliminando por completo Firefox previo (.deb, Snap, Flatpak, AppImage) y todas sus carpetas/perfiles..."
-            pkill -x firefox 2>/dev/null || true
-            pkill -x firefox-bin 2>/dev/null || true
-            pkill -x firefox-esr 2>/dev/null || true
-            sleep 1
-            pkill -9 -x firefox 2>/dev/null || true
-            pkill -9 -x firefox-bin 2>/dev/null || true
-            pkill -9 -x firefox-esr 2>/dev/null || true
-
-            # 1) Snap
-            if command -v snap >/dev/null 2>&1 && snap list firefox >/dev/null 2>&1; then
-                log_info "Desinstalando Firefox (Snap)..."
-                run_root snap remove --purge firefox >/dev/null 2>&1 || true
-            fi
-
-            # 2) Flatpak (sistema y usuario)
-            if command -v flatpak >/dev/null 2>&1; then
-                if flatpak info org.mozilla.firefox >/dev/null 2>&1; then
-                    log_info "Desinstalando Firefox (Flatpak sistema)..."
-                    run_root flatpak uninstall -y --delete-data org.mozilla.firefox >/dev/null 2>&1 || true
-                fi
-                if run_as_user flatpak info org.mozilla.firefox >/dev/null 2>&1; then
-                    log_info "Desinstalando Firefox (Flatpak usuario)..."
-                    run_as_user flatpak uninstall -y --delete-data org.mozilla.firefox >/dev/null 2>&1 || true
-                fi
-            fi
-
-            # 3) APT / .deb
-            wait_for_apt
-            if dpkg-query -W -f='${Status}' firefox 2>/dev/null | grep -q "install ok installed" ||                dpkg-query -W -f='${Status}' firefox-esr 2>/dev/null | grep -q "install ok installed"; then
-                log_info "Desinstalando Firefox (.deb/APT)..."
-                DEBIAN_FRONTEND=noninteractive run_root apt-get purge -y                     firefox firefox-esr 'firefox-l10n-*' 'firefox-locale-*' >/dev/null 2>&1 || true
-                wait_for_apt
-                DEBIAN_FRONTEND=noninteractive run_root apt-get autoremove -y >/dev/null 2>&1 || true
-            fi
-
-            # 4) AppImage / binarios manuales / accesos directos .desktop
-            for ff_scan_dir in                 "${REAL_HOME}/.local/bin"                 "${REAL_HOME}/Applications"                 "${REAL_HOME}/Downloads"                 "${REAL_HOME}/Descargas"                 "/usr/local/bin"; do
-                if [[ -d "${ff_scan_dir}" ]]; then
-                    run_root find "${ff_scan_dir}" -maxdepth 2 \( -iname "*firefox*.AppImage" -o -iname "firefox" -o -iname "firefox-esr" \) -delete 2>/dev/null || true
-                fi
+            FF_PROFILE_BASES=(
+                "${REAL_HOME}/.mozilla/firefox"
+                "${REAL_HOME}/.var/app/org.mozilla.firefox/.mozilla/firefox"
+                "${REAL_HOME}/snap/firefox/common/.mozilla/firefox"
+            )
+            FF_BACKUP_ROOT="${BACKUP_DIR}/firefox-chrome"
+            FF_BACKED_UP=0
+            for ff_base in "${FF_PROFILE_BASES[@]}"; do
+                [[ -d "${ff_base}" ]] || continue
+                while IFS= read -r -d '' ff_chrome; do
+                    ff_profile="${ff_chrome%/chrome}"
+                    ff_rel="${ff_profile#"${ff_base}/"}"
+                    mkdir -p "${FF_BACKUP_ROOT}/${ff_rel}"
+                    cp -a "${ff_chrome}" "${FF_BACKUP_ROOT}/${ff_rel}/"
+                    if [[ -f "${ff_profile}/user.js" ]]; then
+                        cp -a "${ff_profile}/user.js" "${FF_BACKUP_ROOT}/${ff_rel}/"
+                    fi
+                    log_info "Respaldo de perfil Firefox: ${ff_rel}"
+                    FF_BACKED_UP=$((FF_BACKED_UP + 1))
+                done < <(find "${ff_base}" -mindepth 2 -maxdepth 2 -type d -name chrome -print0 2>/dev/null)
             done
-            run_root rm -f                 "/usr/share/applications/firefox.desktop"                 "/usr/share/applications/firefox-esr.desktop"                 "/var/lib/snapd/desktop/applications/firefox_firefox.desktop"                 "${REAL_HOME}/.local/share/applications/firefox.desktop"                 "${REAL_HOME}/.local/share/applications/firefox-esr.desktop"                 "${REAL_HOME}/.local/share/applications/firefox_firefox.desktop"                 "${REAL_HOME}/.local/share/applications/org.mozilla.firefox.desktop"                 "${REAL_HOME}/.local/share/applications/safari.desktop" 2>/dev/null || true
-
-            # 5) Eliminar rastros de carpetas, perfiles y cachés
-            run_root rm -rf                 "${REAL_HOME}/.mozilla/firefox"                 "${REAL_HOME}/.mozilla/extensions"                 "${REAL_HOME}/.cache/mozilla/firefox"                 "${REAL_HOME}/.var/app/org.mozilla.firefox"                 "${REAL_HOME}/snap/firefox"                 "/etc/firefox"                 "/etc/firefox-esr"                 "/usr/lib/firefox"                 "/usr/lib/firefox-esr"                 "/opt/firefox"                 "/opt/firefox-esr"                 "/root/.mozilla/firefox"                 "/root/.cache/mozilla/firefox" 2>/dev/null || true
-            rmdir "${REAL_HOME}/.mozilla" 2>/dev/null || true
-            rmdir "${REAL_HOME}/.cache/mozilla" 2>/dev/null || true
-            log_ok "Limpieza completa de Firefox realizada."
-
-            # 6) Instalar Firefox nativo (.deb oficial de Mozilla con pinning APT)
-            log_info "Instalando Firefox nativo (.deb oficial de Mozilla)..."
-            run_root install -d -m 0755 /etc/apt/keyrings
-            MOZ_APT_OK=false
-            if run_root wget -q https://packages.mozilla.org/apt/repo-signing-key.gpg -O /etc/apt/keyrings/packages.mozilla.org.asc 2>/dev/null &&                [[ -s /etc/apt/keyrings/packages.mozilla.org.asc ]]; then
-                echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main" |                     run_root tee /etc/apt/sources.list.d/mozilla.list >/dev/null
-                printf 'Package: *
-Pin: origin packages.mozilla.org
-Pin-Priority: 1000
-' |                     run_root tee /etc/apt/preferences.d/mozilla >/dev/null
-                wait_for_apt
-                run_root apt-get update -qq 2>/dev/null || true
-                wait_for_apt
-                if DEBIAN_FRONTEND=noninteractive run_root apt-get install -y firefox >/dev/null 2>&1; then
-                    MOZ_APT_OK=true
-                    log_ok "Firefox nativo (.deb de Mozilla) instalado."
-                fi
+            if [[ "${FF_BACKED_UP}" -gt 0 ]]; then
+                chown -R "${REAL_USER}:${REAL_GID}" "${FF_BACKUP_ROOT}" 2>/dev/null || true
+                log_ok "Se respaldaron ${FF_BACKED_UP} perfil(es) de Firefox en ${FF_BACKUP_ROOT}."
             fi
 
-            if [[ "${MOZ_APT_OK}" != "true" ]]; then
-                log_warn "No se pudo instalar desde el repo oficial de Mozilla; intentando firefox-esr (.deb)..."
+            # ------------------------------------------------------------------
+            # Firefox limpio (opcional si no se usa --keep-firefox): desinstalar
+            # variantes previas e instalar Firefox nativo (.deb oficial de Mozilla).
+            # ------------------------------------------------------------------
+            if [[ "${KEEP_FIREFOX}" != "true" ]]; then
+                log_warn "Eliminando por completo Firefox previo (.deb, Snap, Flatpak, AppImage) y todas sus carpetas/perfiles..."
+                pkill -x firefox 2>/dev/null || true
+                pkill -x firefox-bin 2>/dev/null || true
+                pkill -x firefox-esr 2>/dev/null || true
+                sleep 1
+                pkill -9 -x firefox 2>/dev/null || true
+                pkill -9 -x firefox-bin 2>/dev/null || true
+                pkill -9 -x firefox-esr 2>/dev/null || true
+
+                # 1) Snap
+                if command -v snap >/dev/null 2>&1 && snap list firefox >/dev/null 2>&1; then
+                    log_info "Desinstalando Firefox (Snap)..."
+                    run_root snap remove --purge firefox >/dev/null 2>&1 || true
+                fi
+
+                # 2) Flatpak (sistema y usuario)
+                if command -v flatpak >/dev/null 2>&1; then
+                    if flatpak info org.mozilla.firefox >/dev/null 2>&1; then
+                        log_info "Desinstalando Firefox (Flatpak sistema)..."
+                        run_root flatpak uninstall -y --delete-data org.mozilla.firefox >/dev/null 2>&1 || true
+                    fi
+                    if run_as_user flatpak info org.mozilla.firefox >/dev/null 2>&1; then
+                        log_info "Desinstalando Firefox (Flatpak usuario)..."
+                        run_as_user flatpak uninstall -y --delete-data org.mozilla.firefox >/dev/null 2>&1 || true
+                    fi
+                fi
+
+                # 3) APT / .deb
                 wait_for_apt
-                DEBIAN_FRONTEND=noninteractive run_root apt-get install -y firefox-esr >/dev/null 2>&1 || true
+                if dpkg-query -W -f='${Status}' firefox 2>/dev/null | grep -q "install ok installed" ||                    dpkg-query -W -f='${Status}' firefox-esr 2>/dev/null | grep -q "install ok installed"; then
+                    log_info "Desinstalando Firefox (.deb/APT)..."
+                    DEBIAN_FRONTEND=noninteractive run_root apt-get purge -y                         firefox firefox-esr 'firefox-l10n-*' 'firefox-locale-*' >/dev/null 2>&1 || true
+                    wait_for_apt
+                    DEBIAN_FRONTEND=noninteractive run_root apt-get autoremove -y >/dev/null 2>&1 || true
+                fi
+
+                # 4) AppImage / binarios manuales / accesos directos .desktop
+                for ff_scan_dir in                     "${REAL_HOME}/.local/bin"                     "${REAL_HOME}/Applications"                     "${REAL_HOME}/Downloads"                     "${REAL_HOME}/Descargas"                     "/usr/local/bin"; do
+                    if [[ -d "${ff_scan_dir}" ]]; then
+                        run_root find "${ff_scan_dir}" -maxdepth 2 \( -iname "*firefox*.AppImage" -o -iname "firefox" -o -iname "firefox-esr" \) -delete 2>/dev/null || true
+                    fi
+                done
+                run_root rm -f                     "/usr/share/applications/firefox.desktop"                     "/usr/share/applications/firefox-esr.desktop"                     "/var/lib/snapd/desktop/applications/firefox_firefox.desktop"                     "${REAL_HOME}/.local/share/applications/firefox.desktop"                     "${REAL_HOME}/.local/share/applications/firefox-esr.desktop"                     "${REAL_HOME}/.local/share/applications/firefox_firefox.desktop"                     "${REAL_HOME}/.local/share/applications/org.mozilla.firefox.desktop"                     "${REAL_HOME}/.local/share/applications/safari.desktop" 2>/dev/null || true
+
+                # 5) Eliminar rastros de carpetas, perfiles y cachés
+                run_root rm -rf                     "${REAL_HOME}/.mozilla/firefox"                     "${REAL_HOME}/.mozilla/extensions"                     "${REAL_HOME}/.cache/mozilla/firefox"                     "${REAL_HOME}/.var/app/org.mozilla.firefox"                     "${REAL_HOME}/snap/firefox"                     "/etc/firefox"                     "/etc/firefox-esr"                     "/usr/lib/firefox"                     "/usr/lib/firefox-esr"                     "/opt/firefox"                     "/opt/firefox-esr"                     "/root/.mozilla/firefox"                     "/root/.cache/mozilla/firefox" 2>/dev/null || true
+                rmdir "${REAL_HOME}/.mozilla" 2>/dev/null || true
+                rmdir "${REAL_HOME}/.cache/mozilla" 2>/dev/null || true
+                log_ok "Limpieza completa de Firefox realizada."
+
+                # 6) Instalar Firefox nativo (.deb oficial de Mozilla con pinning APT)
+                log_info "Instalando Firefox nativo (.deb oficial de Mozilla)..."
+                run_root install -d -m 0755 /etc/apt/keyrings
+                MOZ_APT_OK=false
+                if run_root wget -q https://packages.mozilla.org/apt/repo-signing-key.gpg -O /etc/apt/keyrings/packages.mozilla.org.asc 2>/dev/null &&                    [[ -s /etc/apt/keyrings/packages.mozilla.org.asc ]]; then
+                    echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] https://packages.mozilla.org/apt mozilla main" |                         run_root tee /etc/apt/sources.list.d/mozilla.list >/dev/null
+                    printf 'Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n' |                         run_root tee /etc/apt/preferences.d/mozilla >/dev/null
+                    wait_for_apt
+                    run_root apt-get update -qq 2>/dev/null || true
+                    wait_for_apt
+                    if DEBIAN_FRONTEND=noninteractive run_root apt-get install -y firefox >/dev/null 2>&1; then
+                        MOZ_APT_OK=true
+                        log_ok "Firefox nativo (.deb de Mozilla) instalado."
+                    fi
+                fi
+
+                if [[ "${MOZ_APT_OK}" != "true" ]]; then
+                    log_warn "No se pudo instalar desde el repo oficial de Mozilla; intentando firefox-esr (.deb)..."
+                    wait_for_apt
+                    DEBIAN_FRONTEND=noninteractive run_root apt-get install -y firefox-esr >/dev/null 2>&1 || true
+                fi
+            else
+                log_info "Conservando Firefox actual (--keep-firefox); cerrando instancias para aplicar el tema Safari..."
+                pkill -x firefox 2>/dev/null || true
+                pkill -x firefox-bin 2>/dev/null || true
+                pkill -x firefox-esr 2>/dev/null || true
+                sleep 1
             fi
 
             FF_BIN_CMD=""
@@ -793,54 +860,76 @@ Pin-Priority: 1000
             fi
 
             if [[ -z "${FF_BIN_CMD}" ]]; then
-                log_warn "No se encontró el binario de Firefox tras la instalación; omitiendo Safari-Theme-for-Firefox."
+                log_warn "No se encontró el binario de Firefox; omitiendo tema Safari para Firefox."
             else
-                # 7) Generar un perfil limpio automáticamente sin intervención del usuario
-                log_info "Creando perfil limpio de Firefox..."
-                run_as_user "${FF_BIN_CMD}" --headless -CreateProfile "default-release" >/dev/null 2>&1 ||                     timeout 8 run_as_user "${FF_BIN_CMD}" --headless >/dev/null 2>&1 || true
-                sleep 1
-
-                # 8) Descargar e instalar diedummydie/Safari-Theme-for-Firefox
-                SAFARI_FF_SRC="${SRC_DIR}/Safari-Theme-for-Firefox"
-                if ! clone_or_update "https://github.com/diedummydie/Safari-Theme-for-Firefox.git" "${SAFARI_FF_SRC}"; then
-                    log_warn "Clonado de Safari-Theme-for-Firefox falló; intentando descarga ZIP..."
-                    rm -rf /tmp/safari-ff.zip /tmp/safari-ff-extract
-                    if curl -fsSL -L "https://github.com/diedummydie/Safari-Theme-for-Firefox/archive/master.zip" --max-time 60 -o /tmp/safari-ff.zip && [[ -s /tmp/safari-ff.zip ]]; then
-                        unzip -q -o /tmp/safari-ff.zip -d /tmp/safari-ff-extract 2>/dev/null || true
-                        EXTRACTED_FF="$(find /tmp/safari-ff-extract -maxdepth 2 -type f -name "userChrome.css" -exec dirname {} \; | head -n 1 || true)"
-                        if [[ -n "${EXTRACTED_FF}" ]]; then
-                            rm -rf "${SAFARI_FF_SRC}"
-                            mv "${EXTRACTED_FF}" "${SAFARI_FF_SRC}"
-                            chown -R "${REAL_USER}:${REAL_GID}" "${SAFARI_FF_SRC}" 2>/dev/null || true
-                        fi
-                        rm -rf /tmp/safari-ff.zip /tmp/safari-ff-extract
-                    fi
+                # 7) Generar un perfil limpio automáticamente si no existe ninguno
+                if [[ -z "$(ls -d "${REAL_HOME}/.mozilla/firefox/"*.default* 2>/dev/null || true)" ]]; then
+                    log_info "Creando perfil limpio de Firefox..."
+                    run_as_user "${FF_BIN_CMD}" --headless -CreateProfile "default-release" >/dev/null 2>&1 ||                         timeout 8 run_as_user "${FF_BIN_CMD}" --headless >/dev/null 2>&1 || true
+                    sleep 1
                 fi
 
-                if [[ ! -f "${SAFARI_FF_SRC}/userChrome.css" || ! -d "${SAFARI_FF_SRC}/lib" ]]; then
-                    log_warn "No se encontraron userChrome.css o lib en ${SAFARI_FF_SRC}; omitiendo tema Safari para Firefox."
-                else
-                    FF_PROFILE_COUNT=0
-                    for pf_glob in "${REAL_HOME}/.mozilla/firefox/"*.default*; do
-                        [[ -d "${pf_glob}" ]] || continue
-                        FF_PROFILE_COUNT=$((FF_PROFILE_COUNT + 1))
-                        mkdir -p "${pf_glob}/chrome"
-                        cp -f "${SAFARI_FF_SRC}/userChrome.css" "${pf_glob}/chrome/userChrome.css"
-                        rm -rf "${pf_glob}/chrome/lib"
-                        cp -a "${SAFARI_FF_SRC}/lib" "${pf_glob}/chrome/lib"
-                        append_line_if_missing "${pf_glob}/user.js" "toolkit.legacyUserProfileCustomizations.stylesheets" 'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);'
-                        chown -R "${REAL_USER}:${REAL_GID}" "${pf_glob}/chrome" "${pf_glob}/user.js" 2>/dev/null || true
-                    done
-                    if [[ "${FF_PROFILE_COUNT}" -eq 0 ]]; then
-                        log_warn "No se pudo localizar el perfil recién creado en ${REAL_HOME}/.mozilla/firefox/."
+                # 8) Tema principal: vinceliuice/WhiteSur-firefox-theme
+                WS_FF_OK=false
+                WS_FF_TMP="$(mktemp -d)"
+                register_tmp_dir "${WS_FF_TMP}"
+                chown -R "${REAL_USER}:${REAL_GID}" "${WS_FF_TMP}" 2>/dev/null || true
+                log_info "Instalando WhiteSur-firefox-theme (tema Safari principal)..."
+                if clone_or_update "https://github.com/vinceliuice/WhiteSur-firefox-theme.git" "${WS_FF_TMP}/theme" &&                    [[ -f "${WS_FF_TMP}/theme/install.sh" ]]; then
+                    if (cd "${WS_FF_TMP}/theme" && run_as_user bash ./install.sh); then
+                        WS_FF_OK=true
+                        log_ok "WhiteSur-firefox-theme instalado correctamente en Firefox."
                     else
-                        log_ok "Safari-Theme-for-Firefox instalado en ${FF_PROFILE_COUNT} perfil(es) limpio(s) de Firefox (userChrome.css, lib y user.js)."
-                        log_info "Temas de color recomendados para Firefox (instálalos desde Mozilla Add-ons):"
-                        log_info "  - Safari Adaptive Light: https://addons.mozilla.org/en-US/firefox/addon/safari-adapt-light/"
-                        log_info "  - Safari Adaptive Dark:  https://addons.mozilla.org/en-US/firefox/addon/safari-adapt-dark/"
-                        log_info "  - (Opcional) Reload in address bar: https://addons.mozilla.org/en-US/firefox/addon/reload-in-address-bar/"
+                        log_warn "El instalador oficial de WhiteSur-firefox-theme falló; usando fallback Safari-Theme-for-Firefox..."
+                    fi
+                else
+                    log_warn "No se pudo clonar WhiteSur-firefox-theme; usando fallback Safari-Theme-for-Firefox..."
+                fi
+
+                # 9) Fallback: diedummydie/Safari-Theme-for-Firefox
+                if [[ "${WS_FF_OK}" != "true" ]]; then
+                    SAFARI_FF_SRC="${SRC_DIR}/Safari-Theme-for-Firefox"
+                    if ! clone_or_update "https://github.com/diedummydie/Safari-Theme-for-Firefox.git" "${SAFARI_FF_SRC}"; then
+                        log_warn "Clonado de Safari-Theme-for-Firefox falló; intentando descarga ZIP..."
+                        FF_ZIP_TMP="$(mktemp -d)"
+                        register_tmp_dir "${FF_ZIP_TMP}"
+                        if curl -fsSL -L "https://github.com/diedummydie/Safari-Theme-for-Firefox/archive/master.zip" --max-time 60 -o "${FF_ZIP_TMP}/safari-ff.zip" && [[ -s "${FF_ZIP_TMP}/safari-ff.zip" ]]; then
+                            unzip -q -o "${FF_ZIP_TMP}/safari-ff.zip" -d "${FF_ZIP_TMP}/extract" 2>/dev/null || true
+                            EXTRACTED_FF="$(find "${FF_ZIP_TMP}/extract" -maxdepth 2 -type f -name "userChrome.css" -exec dirname {} \; | head -n 1 || true)"
+                            if [[ -n "${EXTRACTED_FF}" ]]; then
+                                rm -rf "${SAFARI_FF_SRC}"
+                                mv "${EXTRACTED_FF}" "${SAFARI_FF_SRC}"
+                                chown -R "${REAL_USER}:${REAL_GID}" "${SAFARI_FF_SRC}" 2>/dev/null || true
+                            fi
+                        fi
+                    fi
+
+                    if [[ ! -f "${SAFARI_FF_SRC}/userChrome.css" || ! -d "${SAFARI_FF_SRC}/lib" ]]; then
+                        log_warn "No se encontraron userChrome.css o lib en ${SAFARI_FF_SRC}; omitiendo tema Safari para Firefox."
+                    else
+                        FF_PROFILE_COUNT=0
+                        for pf_glob in "${REAL_HOME}/.mozilla/firefox/"*.default*; do
+                            [[ -d "${pf_glob}" ]] || continue
+                            FF_PROFILE_COUNT=$((FF_PROFILE_COUNT + 1))
+                            mkdir -p "${pf_glob}/chrome"
+                            cp -f "${SAFARI_FF_SRC}/userChrome.css" "${pf_glob}/chrome/userChrome.css"
+                            rm -rf "${pf_glob}/chrome/lib"
+                            cp -a "${SAFARI_FF_SRC}/lib" "${pf_glob}/chrome/lib"
+                            append_line_if_missing "${pf_glob}/user.js" "toolkit.legacyUserProfileCustomizations.stylesheets" 'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);'
+                            chown -R "${REAL_USER}:${REAL_GID}" "${pf_glob}/chrome" "${pf_glob}/user.js" 2>/dev/null || true
+                        done
+                        if [[ "${FF_PROFILE_COUNT}" -eq 0 ]]; then
+                            log_warn "No se pudo localizar el perfil de Firefox en ${REAL_HOME}/.mozilla/firefox/."
+                        else
+                            log_ok "Safari-Theme-for-Firefox (fallback) instalado en ${FF_PROFILE_COUNT} perfil(es) de Firefox."
+                        fi
                     fi
                 fi
+
+                log_info "Temas de color recomendados para Firefox (instálalos desde Mozilla Add-ons):"
+                log_info "  - Safari Adaptive Light: https://addons.mozilla.org/en-US/firefox/addon/safari-adapt-light/"
+                log_info "  - Safari Adaptive Dark:  https://addons.mozilla.org/en-US/firefox/addon/safari-adapt-dark/"
+                log_info "  - (Opcional) Reload in address bar: https://addons.mozilla.org/en-US/firefox/addon/reload-in-address-bar/"
             fi
         fi
     )
@@ -963,8 +1052,33 @@ for pat in [
         popup_css = POPUP_LIGHT_CSS if "Light" in path or "light" in path else POPUP_DARK_CSS
         content = open(path, "r", encoding="utf-8", errors="ignore").read()
         content = re.sub(r"\n/\* MACOS_SLIM_PANEL_.*", "", content, flags=re.S)
+        DOCK_CSS = """
+/* MACOS_TAHOE_26_DOCK: Cápsula Liquid Glass casi transparente, sin contorno blanco */
+#dashtodockContainer.bottom #dash .dash-background,
+#dashtodockContainer.bottom.shrink #dash .dash-background,
+#dashtodockContainer .dash-background,
+#dockContainer .dash-background,
+#dash .dash-background,
+.dash-background {
+    background-color: rgba(255, 255, 255, 0.08) !important;
+    border: 0px none transparent !important;
+    outline: none !important;
+    border-radius: 22px !important;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12) !important;
+    margin-bottom: 6px !important;
+    padding: 4px 10px !important;
+}
+#dashtodockContainer .app-well-app-running-dot,
+.dash-item-container .app-well-app-running-dot {
+    width: 4px !important;
+    height: 4px !important;
+    margin-bottom: 3px !important;
+    border-radius: 99px !important;
+    background-color: rgba(255, 255, 255, 0.85) !important;
+}
+"""
         with open(path, "w", encoding="utf-8") as f:
-            f.write(content.rstrip() + "\n" + NEW_CSS + "\n" + popup_css)
+            f.write(content.rstrip() + "\n" + NEW_CSS + "\n" + popup_css + "\n" + DOCK_CSS)
 EOF
 
 GTK_THEME_DARK="MacTahoe-Dark"
@@ -1346,7 +1460,7 @@ run_as_user dconf write /org/gnome/shell/extensions/window-title-is-back/show-ti
 
 run_as_user dconf write /org/gnome/shell/extensions/blur-my-shell/panel/blur true 2>/dev/null || true
 run_as_user dconf write /org/gnome/shell/extensions/blur-my-shell/overview/blur true 2>/dev/null || true
-run_as_user dconf write /org/gnome/shell/extensions/blur-my-shell/dash-to-dock/blur true 2>/dev/null || true
+run_as_user dconf write /org/gnome/shell/extensions/blur-my-shell/dash-to-dock/blur false 2>/dev/null || true
 run_as_user dconf write /org/gnome/shell/extensions/blur-my-shell/applications/blur false 2>/dev/null || true
 run_as_user dconf write /org/gnome/shell/extensions/blur-my-shell/popup/blur false 2>/dev/null || true
 
@@ -1356,12 +1470,17 @@ if [[ "${USE_ZORIN_DASH}" == "true" ]]; then
     run_as_user gsettings set org.gnome.shell.extensions.zorin-dash extend-height false 2>/dev/null || true
     run_as_user gsettings set org.gnome.shell.extensions.zorin-dash dock-fixed false 2>/dev/null || true
     run_as_user gsettings set org.gnome.shell.extensions.zorin-dash autohide true 2>/dev/null || true
-    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash dash-max-icon-size 44 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash intellihide true 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash intellihide-mode 'FOCUS_APPLICATION_WINDOWS' 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash require-pressure-to-show false 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash dash-max-icon-size 48 2>/dev/null || true
     run_as_user gsettings set org.gnome.shell.extensions.zorin-dash show-apps-at-top true 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash apply-custom-theme true 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash custom-theme-shrink true 2>/dev/null || true
     run_as_user gsettings set org.gnome.shell.extensions.zorin-dash animate-show-apps true 2>/dev/null || true
     run_as_user gsettings set org.gnome.shell.extensions.zorin-dash show-trash true 2>/dev/null || true
     run_as_user gsettings set org.gnome.shell.extensions.zorin-dash transparency-mode 'FIXED' 2>/dev/null || true
-    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash background-opacity 0.5 2>/dev/null || true
+    run_as_user gsettings set org.gnome.shell.extensions.zorin-dash background-opacity 0.05 2>/dev/null || true
 else
     run_as_user gnome-extensions enable dash2dock-lite@icedman.github.com 2>/dev/null || true
     D2D="/org/gnome/shell/extensions/dash2dock-lite"
@@ -1915,26 +2034,22 @@ case "\${1:-}" in
     dark)
         gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark'
         gsettings set org.gnome.desktop.interface gtk-theme "${GTK_THEME_DARK}"
+        gsettings set org.gnome.desktop.wm.preferences theme "${GTK_THEME_DARK}"
         gsettings set org.gnome.shell.extensions.user-theme name "${GTK_THEME_DARK}"
-        [[ -x "${REAL_HOME}/.macos-theme-setup/sources/MacTahoe-gtk-theme/install.sh" ]] && \
-            (cd "${REAL_HOME}/.macos-theme-setup/sources/MacTahoe-gtk-theme" && bash ./install.sh -l -c dark -t default -a alt --round >/dev/null 2>&1 || true)
-        apply_macos_gtk_tweaks
         if [[ -n "${KVANTUM_THEME_DARK}" && -d "\${HOME}/.config/Kvantum" ]]; then
             printf '[General]\ntheme=${KVANTUM_THEME_DARK}\n' > "\${HOME}/.config/Kvantum/kvantum.kvconfig"
         fi
-        echo "✓ Modo oscuro (${GTK_THEME_DARK}), Libadwaita y Kvantum aplicados."
+        echo "✓ Modo oscuro (${GTK_THEME_DARK}) y Kvantum aplicados."
         ;;
     light)
         gsettings set org.gnome.desktop.interface color-scheme 'prefer-light'
         gsettings set org.gnome.desktop.interface gtk-theme "${GTK_THEME_LIGHT}"
+        gsettings set org.gnome.desktop.wm.preferences theme "${GTK_THEME_LIGHT}"
         gsettings set org.gnome.shell.extensions.user-theme name "${GTK_THEME_LIGHT}"
-        [[ -x "${REAL_HOME}/.macos-theme-setup/sources/MacTahoe-gtk-theme/install.sh" ]] && \
-            (cd "${REAL_HOME}/.macos-theme-setup/sources/MacTahoe-gtk-theme" && bash ./install.sh -l -c light -t default -a alt --round >/dev/null 2>&1 || true)
-        apply_macos_gtk_tweaks
         if [[ -n "${KVANTUM_THEME_LIGHT}" && -d "\${HOME}/.config/Kvantum" ]]; then
             printf '[General]\ntheme=${KVANTUM_THEME_LIGHT}\n' > "\${HOME}/.config/Kvantum/kvantum.kvconfig"
         fi
-        echo "✓ Modo claro (${GTK_THEME_LIGHT}), Libadwaita y Kvantum aplicados."
+        echo "✓ Modo claro (${GTK_THEME_LIGHT}) y Kvantum aplicados."
         ;;
     accent)
         COLOR="\${2:-blue}"
@@ -1948,6 +2063,49 @@ esac
 EOF
 chmod +x "${BIN_DIR}/customize-mactahoe"
 run_root ln -sf "${BIN_DIR}/customize-mactahoe" /usr/local/bin/customize-mactahoe 2>/dev/null || true
+
+# Cambio automático día/noche (07:00–18:59 claro, 19:00–06:59 oscuro)
+cat > "${BIN_DIR}/macos-day-night-gnome" << EOF
+#!/usr/bin/env bash
+HOUR=\$(date +%H)
+STATE_FILE="\${HOME}/.macos-theme-setup/.last_theme_mode"
+if [[ "10#\${HOUR}" -ge 7 && "10#\${HOUR}" -lt 19 ]]; then
+    TARGET="light"
+else
+    TARGET="dark"
+fi
+LAST="\$(cat "\${STATE_FILE}" 2>/dev/null || true)"
+if [[ "\${LAST}" != "\${TARGET}" ]]; then
+    mkdir -p "\${HOME}/.macos-theme-setup"
+    "${BIN_DIR}/customize-mactahoe" "\${TARGET}" >/dev/null 2>&1 || true
+    printf '%s\n' "\${TARGET}" > "\${STATE_FILE}"
+fi
+EOF
+chmod +x "${BIN_DIR}/macos-day-night-gnome"
+
+mkdir -p "${REAL_HOME}/.config/systemd/user"
+write_managed_file "${REAL_HOME}/.config/systemd/user/macos-day-night.service" "[Unit]
+Description=Cambio automático día/noche macOS Tahoe (GNOME)
+
+[Service]
+Type=oneshot
+ExecStart=${BIN_DIR}/macos-day-night-gnome"
+
+write_managed_file "${REAL_HOME}/.config/systemd/user/macos-day-night.timer" "[Unit]
+Description=Ejecutar cambio día/noche macOS Tahoe cada 5 minutos
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target"
+
+run_as_user systemctl --user daemon-reload 2>/dev/null || true
+run_as_user systemctl --user enable --now macos-day-night.timer 2>/dev/null || true
+run_as_user "${BIN_DIR}/macos-day-night-gnome" 2>/dev/null || true
+log_ok "Cambio automático día/noche activado (07:00 claro / 19:00 oscuro)."
 
 if [[ "${SET_HOSTNAME}" == "true" ]]; then
     CURRENT_HOST="$(hostname)"
@@ -2228,8 +2386,12 @@ fi
 
 # 5. Servicios, autostart, binarios, symlinks y overrides .desktop
 echo "Eliminando scripts, servicios y accesos directos..."
-systemctl --user disable --now fusuma.service >/dev/null 2>&1 || true
-rm -f "${HOME}/.config/systemd/user/fusuma.service"
+systemctl --user disable --now macos-day-night.timer fusuma.service >/dev/null 2>&1 || true
+rm -f "${HOME}/.config/systemd/user/fusuma.service" \
+      "${HOME}/.config/systemd/user/macos-day-night.service" \
+      "${HOME}/.config/systemd/user/macos-day-night.timer" \
+      "${HOME}/.local/bin/macos-day-night-gnome" \
+      "${HOME}/.macos-theme-setup/.last_theme_mode"
 systemctl --user daemon-reload >/dev/null 2>&1 || true
 
 rm -f "${HOME}/.config/autostart/macos-startup-chime.desktop" \
@@ -2429,5 +2591,5 @@ log_ok "Instalación completada. Respaldo y reversión: ${BACKUP_DIR}/restore.sh
 log_info "Utilidad rápida: customize-mactahoe [dark | light | accent <color>]"
 log_warn "Blur my Shell + Liquid Glass: se desactivó Popups en Blur my Shell. Si aún notas halo en menús, activa 'Rendering -> Compatibility -> Override Blur my Shell' en Liquid Glass."
 log_warn "Magic Lamp: algunas apps como Steam no permiten clonar la ventana al minimizarse y pueden verse negras durante la animación."
-log_info "Firefox (Safari-Theme-for-Firefox): instala los temas de color Adaptive Light/Dark desde addons.mozilla.org y reinicia Firefox."
+log_info "Firefox (WhiteSur-firefox-theme, fallback Safari-Theme-for-Firefox): respaldo en ${BACKUP_DIR}/firefox-chrome; selecciona claro u oscuro y reinicia Firefox."
 log_info "Cierra sesión y vuelve a entrar (o Alt+F2 -> r en X11) para activar todas las extensiones."
